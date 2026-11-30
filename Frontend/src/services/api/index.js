@@ -2197,6 +2197,9 @@ export const deliveryAPI = {
   /** COD verification: customer did not answer 3+ calls, cancel the order. */
   markCodCustomerUnreachable: (orderId) =>
     apiClient.post(`/food/delivery/orders/${String(orderId)}/cod-verification/not-reachable`, {}, { contextModule: "delivery" }),
+  /** COD verification: customer denied on call (or did not pick up), cancel the order. */
+  cancelCodOrder: (orderId, body = {}) =>
+    apiClient.post(`/food/delivery/orders/${String(orderId)}/cod-verification/cancel`, body ?? {}, { contextModule: "delivery" }),
   /** Customer is not answering: ask admin to approve returning the food to the restaurant. */
   requestCustomerUnreachable: (orderId, body = {}) =>
     apiClient.post(

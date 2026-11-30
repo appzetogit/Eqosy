@@ -22,16 +22,20 @@ import {
 /**
  * COD phone verification.
  *
- * A Cash on Delivery order does not go to the restaurant straight away. It is offered to one nearby delivery
- * partner at a time. The partner has 2 minutes to approve it. After approving, they call the customer and
- * have 2 more minutes to reach them:
- *   - customer confirms         -> order goes to the restaurant; this partner delivers it and earns the COD charge
- *   - 3+ calls, no answer       -> partner marks "not reachable" -> order cancelled
- *   - 2 minutes pass unconfirmed -> order cancelled automatically
- * If no partner approves within COD_RIDER_SEARCH_WINDOW_MS, the order is cancelled.
+ * A Cash on Delivery order does not go to the restaurant straight away. It is offered to one nearby free
+ * delivery partner at a time (2 minutes per offer). If no delivery partner is free (e.g. all riders are busy
+ * delivering previous orders), the order stays in the background queue (`pending_cod_verification` /
+ * `awaiting_rider`) and keeps retrying automatically without auto-cancelling.
  *
- * Every deadline is stored on the order and enforced by runCodVerificationSweep (server.js), so a restart
- * never leaves an order stuck.
+ * Once a delivery partner accepts the verification request:
+ *   - They call the customer.
+ *   - Customer agrees            -> partner verifies the order -> sent to the restaurant; partner delivers it
+ *                                   and earns the COD charge.
+ *   - Customer denies            -> partner cancels the order.
+ *   - Customer does not answer   -> after 3+ call attempts, partner marks "not reachable" -> order cancelled.
+ *
+ * Every state transition is stored on the order and driven by runCodVerificationSweep (server.js), so a
+ * restart never leaves an order stuck.
  */
 
 export const PENDING_COD_STATUS = 'pending_cod_verification';
@@ -39,11 +43,14 @@ export const COD_OFFER_WINDOW_MS = 2 * 60 * 1000;
 export const COD_CALL_WINDOW_MS = 2 * 60 * 1000;
 export const COD_MIN_CALL_ATTEMPTS = 3;
 export const COD_RIDER_SEARCH_WINDOW_MS = 10 * 60 * 1000;
-const NO_RIDER_RETRY_MS = 20 * 1000;
+const NO_RIDER_RETRY_MS = 15 * 1000;
+const COD_TIMEOUT_REOFFER_COOLDOWN_MS = 60 * 1000;
+const COD_REJECTED_REOFFER_COOLDOWN_MS = 3 * 60 * 1000;
+const MAX_STORED_OFFERS = 50;
 
 /** Orders that keep a rider busy: such riders are not offered a COD verification. */
 const RIDER_BUSY_STATUSES = [
-  PENDING_COD_STATUS, 'created', 'confirmed', 'preparing', 'ready_for_pickup', 'reached_pickup', 'picked_up', 'reached_drop',
+  PENDING_COD_STATUS, 'created', 'confirmed', 'preparing', 'ready_for_pickup', 'ready', 'reached_pickup', 'picked_up', 'reached_drop',
 ];
 
 const oid = (id) => (id instanceof mongoose.Types.ObjectId ? id : new mongoose.Types.ObjectId(String(id)));
@@ -112,20 +119,57 @@ export async function startCodVerification(orderId) {
       $set: {
         'codVerification.state': 'awaiting_rider',
         'codVerification.startedAt': now,
-        'codVerification.searchDeadlineAt': new Date(now.getTime() + COD_RIDER_SEARCH_WINDOW_MS),
+        'codVerification.searchDeadlineAt': null,
         scheduledDispatched: true,
       },
     },
     { new: true },
   ).select('_id');
   if (!started) return null;
-  logger.info(`[CodVerify] Started rider search for order ${orderId}`);
+  logger.info(`[CodVerify] Started background rider search for order ${orderId}`);
   return offerToNextRider(orderId);
 }
 
+function pickNextCodPartner(freeEligible, offers, now) {
+  if (!freeEligible.length) return null;
+
+  const latestByPartner = new Map();
+  for (const o of offers) {
+    const pid = String(o.partnerId || '');
+    if (!pid) continue;
+    latestByPartner.set(pid, {
+      action: o.action,
+      at: o.at ? new Date(o.at).getTime() : 0,
+    });
+  }
+
+  // 1. Prefer any free rider who has never been offered this order.
+  const fresh = freeEligible.find((p) => !latestByPartner.has(String(p.partnerId)));
+  if (fresh) return fresh;
+
+  // 2. Re-offer to riders whose earlier popup timed out once the cooldown passes.
+  const timedOut = freeEligible
+    .filter((p) => {
+      const prev = latestByPartner.get(String(p.partnerId));
+      return prev?.action === 'timeout' && now - prev.at >= COD_TIMEOUT_REOFFER_COOLDOWN_MS;
+    })
+    .sort((a, b) => latestByPartner.get(String(a.partnerId)).at - latestByPartner.get(String(b.partnerId)).at);
+  if (timedOut.length) return timedOut[0];
+
+  // 3. Last resort: riders who previously passed/released can be retried after a longer cooldown.
+  const rejected = freeEligible
+    .filter((p) => {
+      const prev = latestByPartner.get(String(p.partnerId));
+      return ['rejected', 'released'].includes(prev?.action) && now - prev.at >= COD_REJECTED_REOFFER_COOLDOWN_MS;
+    })
+    .sort((a, b) => latestByPartner.get(String(a.partnerId)).at - latestByPartner.get(String(b.partnerId)).at);
+  return rejected[0] || null;
+}
+
 /**
- * Offers the order to the closest free rider who has not seen it yet. If the current offer is still live
- * this is a no-op. Uses an optimistic version lock, so concurrent callers never double-offer.
+ * Offers the order to the closest free rider. If no rider is free right now (all busy or offline), the order
+ * stays in the background (`pending_cod_verification` / `awaiting_rider`) and keeps retrying instead of cancelling.
+ * Uses an optimistic version lock so concurrent callers never double-offer.
  */
 export async function offerToNextRider(orderId) {
   const order = await FoodOrder.findById(orderId).populate('restaurantId').populate('userId', 'name phone');
@@ -137,12 +181,14 @@ export async function offerToNextRider(orderId) {
 
   const version = Number(cv.offerVersion || 0);
   const previousPartnerId = cv.currentOfferPartnerId || null;
-  const offers = (cv.offers || []).map((o) => ({
-    partnerId: o.partnerId,
-    at: o.at,
-    action: previousPartnerId && sameId(o.partnerId, previousPartnerId) && o.action === 'offered' ? 'timeout' : o.action,
-  }));
-  const tried = new Set(offers.map((o) => String(o.partnerId)));
+  const offers = (cv.offers || []).map((o) => {
+    const timedOut = previousPartnerId && sameId(o.partnerId, previousPartnerId) && o.action === 'offered';
+    return {
+      partnerId: o.partnerId,
+      at: timedOut ? new Date(now) : o.at,
+      action: timedOut ? 'timeout' : o.action,
+    };
+  });
 
   let next = null;
   try {
@@ -151,9 +197,10 @@ export async function offerToNextRider(orderId) {
       limit: 25,
       orderDeliveryDistance: orderTripKm(order),
     });
-    const eligible = (await filterPartnersByCodCashLimit(partners, order)).filter((p) => !tried.has(String(p.partnerId)));
+    const eligible = await filterPartnersByCodCashLimit(partners, order);
     const busy = await busyPartnerIds(eligible.map((p) => p.partnerId), order._id);
-    next = eligible.find((p) => !busy.has(String(p.partnerId))) || null;
+    const freeEligible = eligible.filter((p) => !busy.has(String(p.partnerId)));
+    next = pickNextCodPartner(freeEligible, offers, now);
   } catch (err) {
     logger.error(`[CodVerify] Rider search failed for order ${order._id}: ${err.message}`);
   }
@@ -166,17 +213,9 @@ export async function offerToNextRider(orderId) {
   };
 
   if (!next) {
-    const deadline = cv.searchDeadlineAt ? new Date(cv.searchDeadlineAt).getTime() : 0;
-    if (deadline && now >= deadline) {
-      if (previousPartnerId) withdrawOffer(previousPartnerId, order);
-      return cancelCodOrder(order._id, {
-        reason: 'No delivery partner was available to confirm the order',
-        customerMessage: `We could not confirm your Cash on Delivery order #${displayId(order)} right now, so it was cancelled. Please try again or pay online.`,
-      });
-    }
     const res = await FoodOrder.updateOne(lock, {
       $set: {
-        'codVerification.offers': offers,
+        'codVerification.offers': offers.slice(-MAX_STORED_OFFERS),
         'codVerification.currentOfferPartnerId': null,
         'codVerification.offerExpiresAt': null,
         'codVerification.nextRetryAt': new Date(now + NO_RIDER_RETRY_MS),
@@ -184,15 +223,15 @@ export async function offerToNextRider(orderId) {
       $inc: { 'codVerification.offerVersion': 1 },
     });
     if (res.modifiedCount && previousPartnerId) withdrawOffer(previousPartnerId, order);
-    logger.info(`[CodVerify] No free rider for order ${order._id}; retrying in ${NO_RIDER_RETRY_MS / 1000}s.`);
+    logger.info(`[CodVerify] No free rider for order ${order._id}; keeping in background queue and retrying in ${NO_RIDER_RETRY_MS / 1000}s.`);
     return order;
   }
 
   const offerExpiresAt = new Date(now + COD_OFFER_WINDOW_MS);
-  offers.push({ partnerId: next.partnerId, at: new Date(now), action: 'offered' });
+  const nextOffers = [...offers, { partnerId: next.partnerId, at: new Date(now), action: 'offered' }].slice(-MAX_STORED_OFFERS);
   const res = await FoodOrder.updateOne(lock, {
     $set: {
-      'codVerification.offers': offers,
+      'codVerification.offers': nextOffers,
       'codVerification.currentOfferPartnerId': next.partnerId,
       'codVerification.offerExpiresAt': offerExpiresAt,
       'codVerification.nextRetryAt': null,
@@ -223,7 +262,7 @@ export async function offerToNextRider(orderId) {
 
   await notifyOwnersSafely([{ ownerType: 'DELIVERY_PARTNER', ownerId: next.partnerId }], {
     title: 'COD order to confirm! 📞',
-    body: `Order #${displayId(order)} (${distanceKm.toFixed(1)} km). Accept within 2 minutes, call the customer and confirm the order${codCharge > 0 ? ` to earn ₹${codCharge} COD charge` : ''}.`,
+    body: `Order #${displayId(order)} (${distanceKm.toFixed(1)} km). Accept within 2 minutes, then call the customer to verify or cancel the order${codCharge > 0 ? ` (₹${codCharge} COD charge)` : ''}.`,
     data: {
       type: 'new_order',
       orderId: String(order._id),
@@ -267,7 +306,7 @@ export async function approveCodOrderByRider(orderId, deliveryPartnerId) {
         'codVerification.state': 'calling',
         'codVerification.approvedBy': pid,
         'codVerification.approvedAt': now,
-        'codVerification.callDeadlineAt': new Date(now.getTime() + COD_CALL_WINDOW_MS),
+        'codVerification.callDeadlineAt': null,
         'codVerification.offerExpiresAt': null,
         'codVerification.offers.$[o].action': 'approved',
       },
@@ -346,8 +385,6 @@ export async function rejectCodOrderByRider(orderId, deliveryPartnerId) {
     changed = res.modifiedCount > 0;
   } else if (cv.state === 'calling' && sameId(cv.approvedBy, pid)) {
     // Gave the order back before confirming it: release the assignment and find someone else.
-    const now = Date.now();
-    const searchDeadline = Math.max(new Date(cv.searchDeadlineAt || 0).getTime(), now + COD_OFFER_WINDOW_MS);
     const res = await FoodOrder.updateOne({ ...lock, 'codVerification.state': 'calling' }, {
       $set: {
         'codVerification.state': 'awaiting_rider',
@@ -359,7 +396,7 @@ export async function rejectCodOrderByRider(orderId, deliveryPartnerId) {
         'codVerification.callDeadlineAt': null,
         'codVerification.callAttempts': 0,
         'codVerification.callLog': [],
-        'codVerification.searchDeadlineAt': new Date(searchDeadline),
+        'codVerification.searchDeadlineAt': null,
         'dispatch.status': 'unassigned',
         'dispatch.deliveryPartnerId': null,
       },
@@ -497,6 +534,27 @@ export async function markCodCustomerUnreachable(orderId, deliveryPartnerId) {
   return cancelled ? sanitizeOrderForExternal(cancelled) : null;
 }
 
+/**
+ * Rider spoke to the customer (or tried calling) and is cancelling the COD order:
+ *   - 'customer_denied': customer refused/denied the order on call (no 3-call minimum required)
+ *   - 'not_reachable': customer did not pick up the phone (delegates to markCodCustomerUnreachable)
+ */
+export async function cancelCodOrderByRider(orderId, deliveryPartnerId, { reasonType = 'customer_denied', reason = '' } = {}) {
+  const type = String(reasonType || 'customer_denied').trim().toLowerCase();
+  if (type === 'not_reachable' || type === 'no_answer') {
+    return markCodCustomerUnreachable(orderId, deliveryPartnerId);
+  }
+  const order = await loadCallingOrder(orderId, deliveryPartnerId);
+  const cleanReason = String(reason || '').trim().slice(0, 240);
+  const cancelled = await cancelCodOrder(order._id, {
+    reason: cleanReason || 'Customer denied the Cash on Delivery order on confirmation call',
+    byRole: 'DELIVERY_PARTNER',
+    byId: deliveryPartnerId,
+    customerMessage: `Your Cash on Delivery order #${displayId(order)} was cancelled as requested during the confirmation call.`,
+  });
+  return cancelled ? sanitizeOrderForExternal(cancelled) : null;
+}
+
 /** Cancels an order that is still awaiting COD verification. Returns null if it already moved on. */
 export async function cancelCodOrder(orderId, { reason, byRole = 'SYSTEM', byId = null, customerMessage = '' } = {}) {
   const now = new Date();
@@ -574,9 +632,9 @@ export async function cancelCodOrder(orderId, { reason, byRole = 'SYSTEM', byId 
 }
 
 /**
- * Enforces every COD verification deadline. Runs every few seconds from server.js:
- *  - offer not accepted in 2 minutes / waiting for a free rider -> next rider (or cancel after the search window)
- *  - customer not confirmed 2 minutes after the rider accepted -> cancel
+ * Keeps background COD verification offers moving. Runs every few seconds from server.js:
+ *  - offer not accepted in 2 minutes / waiting for a free rider -> next rider (retries in background without auto-cancelling)
+ *  - once accepted by a rider (`calling`), waits for the rider to confirm or cancel (customer denied / not reachable)
  */
 export async function runCodVerificationSweep() {
   const now = new Date();
@@ -601,21 +659,22 @@ export async function runCodVerificationSweep() {
       logger.error(`[CodVerify] sweep offer failed for ${row._id}: ${err.message}`);
     }
   }
+}
 
-  const callsExpired = await FoodOrder.find({
+/** Immediately retries background COD orders waiting for a free rider (e.g. right after a rider finishes a delivery). */
+export async function wakeWaitingCodOrders() {
+  const waiting = await FoodOrder.find({
     orderStatus: PENDING_COD_STATUS,
-    'codVerification.state': 'calling',
-    'codVerification.callDeadlineAt': { $lte: now },
-  }).select('_id order_id').limit(50).lean();
+    'codVerification.state': 'awaiting_rider',
+    'codVerification.currentOfferPartnerId': null,
+  }).sort({ createdAt: 1 }).select('_id codVerification.startedAt').limit(20).lean();
 
-  for (const row of callsExpired) {
+  for (const row of waiting) {
     try {
-      await cancelCodOrder(row._id, {
-        reason: 'Customer did not confirm the order within 2 minutes',
-        customerMessage: `We could not confirm your Cash on Delivery order #${row.order_id || row._id} with you on call within 2 minutes, so it was cancelled.`,
-      });
+      if (!row.codVerification?.startedAt) await startCodVerification(row._id);
+      else await offerToNextRider(row._id);
     } catch (err) {
-      logger.error(`[CodVerify] sweep cancel failed for ${row._id}: ${err.message}`);
+      logger.warn(`[CodVerify] wake waiting order failed for ${row._id}: ${err.message}`);
     }
   }
 }

@@ -1331,6 +1331,9 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
     prevPayStatus,
     paymentStatus: order.payment?.status,
   });
+  void codVerificationService.wakeWaitingCodOrders().catch((err) =>
+    logger.warn(`[CodVerify] wake on delivery completion failed: ${err.message}`),
+  );
   const sanitized = sanitizeOrderForExternal(order);
   return cashStatus?.blocked
     ? { ...sanitized, cashLimitExceeded: true, wentOffline: true, cashInHand: cashStatus.cashInHand, cashLimit: cashStatus.limit }

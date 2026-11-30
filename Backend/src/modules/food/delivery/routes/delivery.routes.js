@@ -55,6 +55,7 @@ router.patch('/orders/:orderId/reject', authMiddleware, requireRoles('DELIVERY_P
 router.post('/orders/:orderId/cod-verification/call', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.logCodCallAttemptController);
 router.post('/orders/:orderId/cod-verification/confirm', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.confirmCodOrderController);
 router.post('/orders/:orderId/cod-verification/not-reachable', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.markCodCustomerUnreachableController);
+router.post('/orders/:orderId/cod-verification/cancel', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.cancelCodOrderByRiderController);
 router.post('/orders/:orderId/handover', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.handoverDeliveryOrderController);
 router.post('/orders/:orderId/customer-unreachable', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.requestUndeliveredReturnController);
 router.post('/orders/:orderId/return/verify-otp', authMiddleware, requireRoles('DELIVERY_PARTNER'), orderController.verifyReturnOtpDeliveryController);

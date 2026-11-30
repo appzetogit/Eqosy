@@ -271,6 +271,22 @@ export async function markCodCustomerUnreachableController(req, res, next) {
     }
 }
 
+export async function cancelCodOrderByRiderController(req, res, next) {
+    try {
+        const order = await codVerificationService.cancelCodOrderByRider(
+            req.params.orderId,
+            req.user?.userId,
+            {
+                reasonType: req.body?.reasonType,
+                reason: req.body?.reason,
+            },
+        );
+        return sendResponse(res, 200, 'COD order cancelled', { order });
+    } catch (err) {
+        next(err);
+    }
+}
+
 export async function rejectOrderDeliveryController(req, res, next) {
     try {
         const deliveryPartnerId = req.user?.userId;

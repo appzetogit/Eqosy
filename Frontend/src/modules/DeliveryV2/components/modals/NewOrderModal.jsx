@@ -48,13 +48,13 @@ export const NewOrderModal = ({ order, onAccept, onReject, onPass, onMinimize })
 
   useEffect(() => {
     if (timeLeft <= 0) {
-      onReject(); // timeout: local dismiss only, never counted as a rejection
+      onReject(order); // timeout: local dismiss only, never counted as a rejection
       return;
     }
     if (showPass) return undefined; // pause the countdown while the rider is choosing a reason
     const timer = setInterval(() => setTimeLeft((t) => t - 1), 1000);
     return () => clearInterval(timer);
-  }, [timeLeft, onReject, showPass]);
+  }, [timeLeft, onReject, showPass, order]);
 
   const { distanceKm, etaMins } = useMemo(() => {
     if (!order) return { distanceKm: '--', etaMins: 15 };
@@ -292,9 +292,9 @@ export const NewOrderModal = ({ order, onAccept, onReject, onPass, onMinimize })
 
             {isCodVerification && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
-                <p className="text-[11px] font-black uppercase tracking-wider text-amber-800">COD order: confirm with customer</p>
+                <p className="text-[11px] font-black uppercase tracking-wider text-amber-800">COD order: verify with customer</p>
                 <p className="mt-0.5 text-xs font-semibold text-amber-700">
-                  After accepting, call the customer and confirm the order within 2 minutes. It goes to the restaurant only after they confirm.
+                  After accepting, call the customer to verify the order. Confirm if they agree, or cancel if they deny or don&apos;t pick up. It goes to the restaurant only after verification.
                   {codCharge > 0 ? ` Includes ₹${codCharge} COD charge.` : ''}
                 </p>
               </div>

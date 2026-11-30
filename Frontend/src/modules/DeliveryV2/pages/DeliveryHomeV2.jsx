@@ -1792,9 +1792,8 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                         clearNewOrder();
                       }
                     }}
-                    onReject={(o) => {
-                      const oId = String(o?.orderId || o?._id || o?.id || '');
-                      if (oId) ignoredOrderIdsRef.current.add(oId);
+                    onReject={() => {
+                      // Local popup timeout only: do not permanently ignore so a background COD re-offer can still show later.
                       setIncomingOrder(null);
                       clearNewOrder();
                     }}
