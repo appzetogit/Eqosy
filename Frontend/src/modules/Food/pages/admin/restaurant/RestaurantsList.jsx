@@ -266,7 +266,7 @@ export default function RestaurantsList() {
             isRestaurant: restaurant.isRestaurant !== false,
             isSponsored: restaurant.isSponsored === true,
             codEnabled: restaurant.codEnabled === true,
-            codMaxOrderAmount: restaurant.codMaxOrderAmount == null ? 300 : Number(restaurant.codMaxOrderAmount),
+            codMaxOrderAmount: restaurant.codMaxOrderAmount == null ? 500 : Number(restaurant.codMaxOrderAmount),
             rating: restaurant.ratings?.average || restaurant.rating || 0,
             logo: getPrimaryRestaurantImage(restaurant, PLACEHOLDER_40),
             originalData: restaurant,
@@ -1925,7 +1925,7 @@ export default function RestaurantsList() {
                             Outlet: {(r?.isActive !== false) ? "Active" : "Inactive"}
                           </p>
                           <p className="mt-1 text-xs text-slate-500">
-                            Cash on Delivery: {(r?.codMaxOrderAmount == null ? 300 : Number(r.codMaxOrderAmount)) > 0 ? `up to ₹${r?.codMaxOrderAmount == null ? 300 : Number(r.codMaxOrderAmount)}` : "Off"}
+                            Cash on Delivery: {(r?.codMaxOrderAmount == null ? 500 : Number(r.codMaxOrderAmount)) > 0 ? `up to ₹${r?.codMaxOrderAmount == null ? 500 : Number(r.codMaxOrderAmount)}` : "Off"}
                           </p>
                         </div>
                       </div>

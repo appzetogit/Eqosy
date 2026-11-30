@@ -211,6 +211,7 @@ router.post('/foods/bulk-approve', requireFoodResourceAccess('foods', 'foods'), 
 // ----- Offers & Coupons -----
 router.get('/offers', requireFoodResourceAccess('promotions', 'promotions'), adminController.getAllOffers);
 router.post('/offers', requireFoodResourceAccess('promotions', 'promotions'), adminController.createAdminOffer);
+router.patch('/offers/:id', requireFoodResourceAccess('promotions', 'promotions'), adminController.updateAdminOffer);
 router.patch('/offers/:id/cart-visibility', requireFoodResourceAccess('promotions', 'promotions'), adminController.updateAdminOfferCartVisibility);
 router.delete('/offers/:id', requireFoodResourceAccess('promotions', 'promotions'), adminController.deleteAdminOffer);
 

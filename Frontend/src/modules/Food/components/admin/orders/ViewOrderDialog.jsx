@@ -28,6 +28,8 @@ const getStatusColor = (orderStatus) => {
     "Cancelled by Restaurant": "bg-red-100 text-red-700",
     "Cancelled by User": "bg-orange-100 text-orange-700",
     "Payment Failed": "bg-red-100 text-red-700",
+    "Online Payment Failed": "bg-red-100 text-red-700",
+    "Awaiting Payment": "bg-amber-100 text-amber-700",
     "Refunded": "bg-sky-100 text-sky-700",
     "Dine In": "bg-indigo-100 text-indigo-700",
     "Offline Payments": "bg-slate-100 text-slate-700",
@@ -37,8 +39,8 @@ const getStatusColor = (orderStatus) => {
 
 const getPaymentStatusColor = (paymentStatus) => {
   if (paymentStatus === "Paid" || paymentStatus === "Collected") return "text-emerald-600"
-  if (paymentStatus === "Not Collected") return "text-amber-600"
-  if (paymentStatus === "Unpaid" || paymentStatus === "Failed") return "text-red-600"
+  if (paymentStatus === "Not Collected" || paymentStatus === "Awaiting Payment") return "text-amber-600"
+  if (paymentStatus === "Unpaid" || paymentStatus === "Failed" || paymentStatus === "Online Payment Failed") return "text-red-600"
   return "text-slate-600"
 }
 
@@ -261,6 +263,7 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
                       <p className="font-bold">
                         {String(order.cancelledBy || '').toUpperCase() === 'USER' ? 'Cancelled by Customer' : 
                          String(order.cancelledBy || '').toUpperCase() === 'RESTAURANT' ? 'Cancelled by Restaurant' : 
+                         String(order.cancelledBy || '').toUpperCase() === 'SYSTEM' ? 'Cancelled by System' : 
                          'Cancelled'}
                       </p>
                       <p className="text-slate-700 font-medium mt-0.5">
@@ -565,14 +568,27 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
                   <span className="font-medium text-emerald-600">-₹{order.couponDiscount.toFixed(2)}</span>
                 </div>
               )}
-              {order.deliveryCharge !== undefined && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-600">Delivery Charge</span>
-                  <span className="font-medium text-slate-900">
-                    {order.deliveryCharge > 0 ? `₹${order.deliveryCharge.toFixed(2)}` : <span className="text-emerald-600">Free delivery</span>}
-                  </span>
-                </div>
-              )}
+              {order.deliveryCharge !== undefined && (() => {
+                const gb = order.pricing?.gstBreakdown || {}
+                const isGroceryOrder = Boolean(order.pricing?.isGrocery || gb.rates || order.restaurantId?.isRestaurant === false)
+                const deliveryGst = Number(gb.delivery || 0)
+                const customerShownDelivery = Number(order.pricing?.userDeliveryFee ?? (isGroceryOrder ? order.deliveryCharge + deliveryGst : order.deliveryCharge))
+                return (
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-slate-600">Delivery Charge{isGroceryOrder ? " (Base / Rider)" : ""}</span>
+                      <span className="font-medium text-slate-900">
+                        {order.deliveryCharge > 0 ? `₹${order.deliveryCharge.toFixed(2)}` : <span className="text-emerald-600">Free delivery</span>}
+                      </span>
+                    </div>
+                    {isGroceryOrder && deliveryGst > 0 && (
+                      <div className="text-[11px] text-blue-700 text-right">
+                        Grocery customer sees ₹{customerShownDelivery.toFixed(2)} (incl. ₹{deliveryGst.toFixed(2)} background delivery GST)
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
               <div className="flex justify-between text-sm">
                 <span className="text-slate-600">Platform Fee</span>
                 <span className="font-medium text-slate-900">
@@ -587,12 +603,25 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
                   <span className="font-medium text-slate-900">₹{order.deliveryPartnerTip.toFixed(2)}</span>
                 </div>
               )}
-              {order.vatTax !== undefined && order.vatTax > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-slate-600">Tax (GST)</span>
-                  <span className="font-medium text-slate-900">₹{order.vatTax.toFixed(2)}</span>
-                </div>
-              )}
+              {order.vatTax !== undefined && order.vatTax > 0 && (() => {
+                const gb = order.pricing?.gstBreakdown || {}
+                const isGroceryOrder = Boolean(order.pricing?.isGrocery || gb.rates || order.restaurantId?.isRestaurant === false)
+                const deliveryGst = Number(gb.delivery || 0)
+                const serviceGst = Math.max(0, Number(order.vatTax || 0) - deliveryGst)
+                return (
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-sm">
+                      <span className="text-slate-600">Tax (GST){isGroceryOrder ? " (Admin Total)" : ""}</span>
+                      <span className="font-medium text-slate-900">₹{order.vatTax.toFixed(2)}</span>
+                    </div>
+                    {isGroceryOrder && deliveryGst > 0 && (
+                      <div className="text-[11px] text-slate-500 text-right">
+                        Delivery GST (BG 5%): ₹{deliveryGst.toFixed(2)} · Other GST (18%): ₹{serviceGst.toFixed(2)}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
               <div className="pt-2 border-t border-slate-200">
                 <div className="flex justify-between items-center">
                   <span className="text-base font-semibold text-slate-700">Total Amount</span>

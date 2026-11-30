@@ -7,6 +7,7 @@ import {
     validateCalculateOrderDto,
     validateCreateOrderDto,
     validateVerifyPaymentDto,
+    validateFailPaymentDto,
     validateCancelOrderDto,
     validateOrderStatusDto,
     validateAssignDeliveryDto,
@@ -42,6 +43,17 @@ export async function verifyPaymentController(req, res, next) {
         const dto = validateVerifyPaymentDto(req.body);
         const result = await orderService.verifyPayment(userId, dto);
         return sendResponse(res, 200, 'Payment verified', result);
+    } catch (err) {
+        next(err);
+    }
+}
+
+export async function failPaymentController(req, res, next) {
+    try {
+        const userId = req.user?.userId;
+        const dto = validateFailPaymentDto(req.body);
+        const result = await orderService.failOrderPayment(userId, dto);
+        return sendResponse(res, 200, 'Payment failure recorded', result);
     } catch (err) {
         next(err);
     }

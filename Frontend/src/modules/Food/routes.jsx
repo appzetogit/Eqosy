@@ -111,11 +111,7 @@ export default function App() {
             element={<UserRouter />}
           />
 
-          {/* Restaurant Module - Already mapped to /restaurant */}
-          <Route
-            path="restaurant"
-            element={<RestaurantRouter />}
-          />
+          {/* Restaurant Module - Mapped to /restaurant/* (covers index and nested routes) */}
           <Route
             path="restaurant/*"
             element={<RestaurantRouter />}

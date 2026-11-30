@@ -39,6 +39,7 @@ const feeSettingsUpsertSchema = z.object({
     deliveryPartnerIncentiveRule: deliveryPartnerIncentiveRuleSchema.optional(),
     freeDeliveryThreshold: z.number().min(0).nullable().optional(),
     platformFee: z.number().min(0).nullable().optional(),
+    groceryFreePlatformFee: z.boolean().optional(),
     surgeTitle: z.string().optional(),
     gstRate: z.number().min(0).max(100).nullable().optional(),
     codLimit: z.number().min(0).nullable().optional(),
@@ -117,6 +118,8 @@ export const validateFeeSettingsUpsertDto = (body) => {
                     : undefined,
         platformFee:
             body?.platformFee === null ? null : body?.platformFee !== undefined ? Number(body.platformFee) : undefined,
+        groceryFreePlatformFee:
+            body?.groceryFreePlatformFee !== undefined ? Boolean(body.groceryFreePlatformFee) : undefined,
         surgeTitle:
             body?.surgeTitle !== undefined ? String(body.surgeTitle).trim() : undefined,
         gstRate:

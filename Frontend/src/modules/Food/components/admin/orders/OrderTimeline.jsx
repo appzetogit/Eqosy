@@ -9,13 +9,17 @@ const mins = (v) => (v == null ? "-" : `${v} min`)
 const TONE = {
   on_time: "bg-emerald-50 text-emerald-700 border-emerald-200",
   late: "bg-red-50 text-red-700 border-red-200",
+  payment_failed: "bg-red-50 text-red-700 border-red-200",
+  awaiting_payment: "bg-amber-50 text-amber-700 border-amber-200",
+  cancelled: "bg-slate-50 text-slate-600 border-slate-200",
   in_progress: "bg-blue-50 text-blue-700 border-blue-200",
   going_to_restaurant: "bg-blue-50 text-blue-700 border-blue-200",
   not_accepted: "bg-slate-50 text-slate-600 border-slate-200",
   not_assigned: "bg-slate-50 text-slate-600 border-slate-200",
 }
 const STATUS_TEXT = {
-  on_time: "On time", late: "Late", in_progress: "In progress", going_to_restaurant: "Going to restaurant",
+  on_time: "On time", late: "Late", payment_failed: "Online payment failed", awaiting_payment: "Awaiting payment",
+  cancelled: "Cancelled", in_progress: "In progress", going_to_restaurant: "Going to restaurant",
   not_accepted: "Not accepted yet", not_assigned: "No delivery partner yet",
 }
 

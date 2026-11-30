@@ -3,6 +3,7 @@ import {
     calculateOrderController,
     createOrderController,
     verifyPaymentController,
+    failPaymentController,
     listOrdersUserController,
     getOrderPaymentsUserController,
     getOrderByIdUserController,
@@ -30,6 +31,7 @@ router.get('/public/:orderId', async (req, res, next) => {
 router.post('/calculate', calculateOrderController);
 router.post('/', createOrderController);
 router.post('/verify-payment', verifyPaymentController);
+router.post('/fail-payment', failPaymentController);
 router.get('/', listOrdersUserController);
 router.get('/:orderId/payments', getOrderPaymentsUserController);
 router.get('/:orderId/drop-otp', getOrderDropOtpUserController);

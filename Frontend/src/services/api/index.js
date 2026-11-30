@@ -778,6 +778,10 @@ export const adminAPI = {
     apiClient.post("/food/admin/offers", body ?? {}, {
       contextModule: "admin",
     }),
+  updateAdminOffer: (offerId, body) =>
+    apiClient.patch(`/food/admin/offers/${String(offerId)}`, body ?? {}, {
+      contextModule: "admin",
+    }),
   updateAdminOfferCartVisibility: (offerId, itemId, showInCart) =>
     apiClient.patch(
       `/food/admin/offers/${String(offerId)}/cart-visibility`,
@@ -1294,12 +1298,16 @@ export const restaurantAPI = {
   /** Public Offers for users (global/selected restaurant) */
   getPublicOffers: () => apiClient.get("/food/restaurant/offers"),
   /** Backward-compat helper used by Cart: returns coupons array for an item by adapting public offers */
-  getCouponsByItemIdPublic: (restaurantId, _itemId) =>
+  getCouponsByItemIdPublic: (restaurantId, _itemId, options = {}) =>
     apiClient.get("/food/restaurant/offers").then((res) => {
       const list = res?.data?.data?.allOffers || res?.data?.allOffers || [];
-      const now = Date.now();
+      const isGrocery = Boolean(options?.isGrocery);
       const coupons = list
         .filter((o) => {
+          // Admin-created offers are never applicable to the Grocery section.
+          if (isGrocery && String(o?.createdByRole || "ADMIN").toUpperCase() !== "RESTAURANT") {
+            return false;
+          }
           // Guard: respect selected restaurant scope
           if (String(o?.restaurantScope) === "selected") {
             if (!restaurantId) return false;
@@ -2626,6 +2634,10 @@ export const orderAPI = {
     apiClient.post("/food/orders", payload ?? {}, { contextModule: "user" }),
   verifyPayment: (body) =>
     apiClient.post("/food/orders/verify-payment", body ?? {}, {
+      contextModule: "user",
+    }),
+  failPayment: (body) =>
+    apiClient.post("/food/orders/fail-payment", body ?? {}, {
       contextModule: "user",
     }),
   getOrders: (params = {}) =>

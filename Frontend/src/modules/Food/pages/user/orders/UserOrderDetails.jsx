@@ -23,6 +23,7 @@ import { jsPDF } from "jspdf"
 import autoTable from "jspdf-autotable"
 import { getCompanyNameAsync } from "@food/utils/businessSettings"
 import { calculateDistance, getOrderDisplayDistance } from "@food/utils/common"
+import { getCustomerBillFees } from "@food/utils/groceryPricingDisplay"
 import { determineIsVeg } from "@food/utils/menuItems"
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
@@ -186,6 +187,10 @@ export default function UserOrderDetails() {
 
   const items = Array.isArray(order.items) ? order.items : []
   const pricing = order.pricing || {}
+  const customerFees = getCustomerBillFees(
+    pricing,
+    isGrocery || restaurantObj?.isRestaurant === false || order?.restaurantId?.isRestaurant === false,
+  )
   const sendsCutlery = order.sendCutlery !== false
 
   const userName = order.userName || ""
@@ -537,12 +542,14 @@ export default function UserOrderDetails() {
                 </span>
               </div>
             </div>
-            <div className="flex justify-between">
-              <span className="text-gray-500 dark:text-gray-400">GST (govt. taxes)</span>
-              <span className="text-gray-800 dark:text-gray-200">
-                ₹{Number(pricing.tax || 0).toFixed(2)}
-              </span>
-            </div>
+            {(!customerFees.isGrocery || customerFees.tax > 0) && (
+              <div className="flex justify-between">
+                <span className="text-gray-500 dark:text-gray-400">GST (govt. taxes)</span>
+                <span className="text-gray-800 dark:text-gray-200">
+                  ₹{customerFees.tax.toFixed(2)}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between items-start py-1">
               <div className="flex flex-col">
                 <button
@@ -554,8 +561,8 @@ export default function UserOrderDetails() {
                 </button>
                 <span className="text-xs text-gray-500 dark:text-gray-400 mt-1.5 font-medium">Goes to them for their time and effort</span>
               </div>
-              <span className={Number(pricing.deliveryFee) === 0 ? "text-[color:var(--app-primary,#EB590E)] font-medium uppercase mt-0.5 text-sm" : "text-gray-800 dark:text-gray-200 font-medium mt-0.5 text-sm"}>
-                {Number(pricing.deliveryFee) === 0 ? "FREE" : `₹${Number(pricing.deliveryFee).toFixed(2)}`}
+              <span className={customerFees.deliveryFee === 0 ? "text-[color:var(--app-primary,#EB590E)] font-medium uppercase mt-0.5 text-sm" : "text-gray-800 dark:text-gray-200 font-medium mt-0.5 text-sm"}>
+                {customerFees.deliveryFee === 0 ? "FREE" : `₹${customerFees.deliveryFee.toFixed(2)}`}
               </span>
             </div>
             <div className="flex justify-between items-center">
@@ -809,7 +816,7 @@ export default function UserOrderDetails() {
                 </p>
               </div>
               <span className="text-base font-black text-gray-900 dark:text-white shrink-0 ml-3">
-                {Number(pricing.deliveryFee) === 0 ? "FREE" : `₹${Number(pricing.deliveryFee).toFixed(2)}`}
+                {customerFees.deliveryFee === 0 ? "FREE" : `₹${customerFees.deliveryFee.toFixed(2)}`}
               </span>
             </div>
 

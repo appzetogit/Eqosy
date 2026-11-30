@@ -201,6 +201,15 @@ export async function fetchRazorpayOrder(orderId) {
     });
 }
 
+export async function fetchRazorpayOrderPayments(orderId) {
+    const instance = getRazorpayInstance();
+    if (!instance) throw new Error('Razorpay not configured');
+    if (!orderId) throw new Error('orderId is required');
+    return instance.orders.fetchPayments(String(orderId)).catch((error) => {
+        throw new Error(getRazorpayErrorMessage(error));
+    });
+}
+
 /**
  * Verifies a checkout payment end to end and returns the amount Razorpay actually received.
  *  1. signature is valid for orderId|paymentId,

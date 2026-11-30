@@ -5,6 +5,7 @@ import { Button } from "@food/components/ui/button"
 import { Card, CardContent } from "@food/components/ui/card"
 import { restaurantAPI } from "@food/api"
 import useAppBackNavigation from "@food/hooks/useAppBackNavigation"
+import { useGroceryMode } from "@food/hooks/useGroceryMode"
 import { toast } from "sonner"
 import { RestaurantGridSkeleton } from "@food/components/ui/loading-skeletons"
 import { useDelayedLoading } from "@food/hooks/useDelayedLoading"
@@ -19,6 +20,7 @@ const debugError = (...args) => {}
 export default function Offers() {
   const navigate = useNavigate()
   const goBack = useAppBackNavigation()
+  const isGrocery = useGroceryMode()
   const [offers, setOffers] = useState([])
   const [groupedOffers, setGroupedOffers] = useState({})
   const [loading, setLoading] = useState(true)
@@ -35,7 +37,11 @@ export default function Offers() {
         const data = response?.data?.data
         
         if (data) {
-          setOffers(data.allOffers || [])
+          const rawOffers = Array.isArray(data.allOffers) ? data.allOffers : []
+          const filtered = isGrocery
+            ? rawOffers.filter((o) => String(o?.createdByRole || "ADMIN").toUpperCase() === "RESTAURANT" && o?.isRestaurant === false)
+            : rawOffers
+          setOffers(filtered)
           setGroupedOffers(data.groupedByOffer || {})
         }
       } catch (err) {
@@ -50,7 +56,7 @@ export default function Offers() {
     }
 
     fetchOffers()
-  }, [])
+  }, [isGrocery])
 
   return (
     <div className="min-h-screen bg-white dark:bg-[#0a0a0a]">

@@ -168,6 +168,22 @@ export function validateVerifyPaymentDto(body) {
     return result.data;
 }
 
+export function validateFailPaymentDto(body) {
+    const schema = z.object({
+        orderId: z.string().min(1).optional(),
+        razorpayOrderId: z.string().min(1).optional(),
+        reason: z.string().max(300).optional(),
+        code: z.string().max(120).optional()
+    }).refine((data) => Boolean(data.orderId || data.razorpayOrderId), {
+        message: 'Order id or Razorpay order id is required'
+    });
+    const result = schema.safeParse(body || {});
+    if (!result.success) {
+        throw new ValidationError(zodMessage(result.error));
+    }
+    return result.data;
+}
+
 export function validateCancelOrderDto(body) {
     const schema = z.object({
         reason: z.string().optional(),

@@ -58,6 +58,28 @@ const previewDeliveryFee = (distanceKm, rules) => {
   }
 }
 
+const GROCERY_DELIVERY_GST_RATE = 5
+const GROCERY_SERVICE_GST_RATE = 18
+
+const previewGroceryPricing = (baseFee, settings) => {
+  const deliveryFee = round2(toNum(baseFee, 0))
+  const deliveryGst = Math.round(deliveryFee * (GROCERY_DELIVERY_GST_RATE / 100))
+  const groceryUserDeliveryFee = round2(deliveryFee + deliveryGst)
+  const foodGstRate = Math.max(0, toNum(settings?.gstRate, 0))
+  const foodDeliveryGst = Math.round(deliveryFee * (foodGstRate / 100))
+  const platformFee = settings?.groceryFreePlatformFee ? 0 : Math.max(0, Math.round(toNum(settings?.platformFee, 0)))
+  const platformGst = Math.round(platformFee * (GROCERY_SERVICE_GST_RATE / 100))
+  return {
+    deliveryFee,
+    deliveryGst,
+    groceryUserDeliveryFee,
+    foodGstRate,
+    foodDeliveryGst,
+    platformFee,
+    platformGst,
+  }
+}
+
 export default function FeeSettings() {
   const [feeSettings, setFeeSettings] = useState({
     deliveryFeeComputationMode: "distance_order_value",
@@ -68,6 +90,7 @@ export default function FeeSettings() {
       incentivePercent: "0",
     },
     platformFee: "",
+    groceryFreePlatformFee: false,
     surgeTitle: "Surge Charge",
     gstRate: "",
     codLimit: "",
@@ -164,6 +187,7 @@ export default function FeeSettings() {
             incentivePercent: String(saved.deliveryPartnerIncentiveRule?.incentivePercent ?? 0),
           },
           platformFee: saved.platformFee ?? "",
+          groceryFreePlatformFee: saved.groceryFreePlatformFee === true,
           surgeTitle: saved.surgeTitle || "Surge Charge",
           gstRate: saved.gstRate ?? "",
           codLimit: saved.codLimit ?? "",
@@ -185,6 +209,7 @@ export default function FeeSettings() {
             incentivePercent: "0",
           },
           platformFee: "",
+          groceryFreePlatformFee: false,
           gstRate: "",
           codLimit: "",
           codChargeEnabled: false,
@@ -442,6 +467,7 @@ export default function FeeSettings() {
           incentivePercent: Number(feeSettings.deliveryPartnerIncentiveRule?.incentivePercent || 0),
         },
         platformFee,
+        groceryFreePlatformFee: feeSettings.groceryFreePlatformFee === true,
         surgeTitle: String(feeSettings.surgeTitle || "").trim() || "Surge Charge",
         gstRate,
         codLimit,
@@ -724,10 +750,35 @@ export default function FeeSettings() {
                   const result = previewDeliveryFee(previewDistance, sortedDistanceRules)
                   if (!result) return <p className="text-sm text-slate-500">Enter a valid distance.</p>
                   if (result.error) return <p className="text-sm text-red-600">{result.error}</p>
+                  const g = previewGroceryPricing(result.fee, feeSettings)
                   return (
-                    <div className="text-sm text-slate-800 space-y-0.5">
-                      {result.steps.map((s) => <div key={s}>{s}</div>)}
-                      <div className="font-semibold text-emerald-700 pt-1">Customer delivery fee: Rs.{result.fee}</div>
+                    <div className="space-y-3">
+                      <div className="text-sm text-slate-800 space-y-0.5">
+                        {result.steps.map((s) => <div key={s}>{s}</div>)}
+                        <div className="font-semibold text-emerald-700 pt-1">
+                          Base delivery fee (Rider payout / Food section): Rs.{result.fee}
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          Food Restaurant GST ({g.foodGstRate}%): Rs.{g.foodDeliveryGst} (shown separately in Food GST row)
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-blue-200 bg-white p-3 text-xs text-slate-700 space-y-1">
+                        <div className="font-semibold text-blue-900">
+                          Grocery Section Price Calculator (Background Tax Included in Delivery Charge)
+                        </div>
+                        <div>1. Base delivery charge (from slab / goes to rider): Rs.{g.deliveryFee}</div>
+                        <div>2. Background delivery tax ({GROCERY_DELIVERY_GST_RATE}% GST, hidden from Grocery user): + Rs.{g.deliveryGst}</div>
+                        <div className="font-semibold text-blue-800">
+                          3. Final delivery charge shown to Grocery customer: Rs.{g.groceryUserDeliveryFee} (Tax included, no delivery tax row shown)
+                        </div>
+                        <div className="text-slate-500 pt-0.5">
+                          Items GST: 0% · Platform Fee:{" "}
+                          {feeSettings.groceryFreePlatformFee
+                            ? "FREE (Rs.0 + Rs.0 GST)"
+                            : `Rs.${g.platformFee} + ${GROCERY_SERVICE_GST_RATE}% GST (Rs.${g.platformGst})`}
+                        </div>
+                      </div>
                     </div>
                   )
                 })()}
@@ -737,16 +788,21 @@ export default function FeeSettings() {
                       <thead>
                         <tr className="bg-emerald-100 text-emerald-900">
                           <th className="px-3 py-1.5 text-left">Distance</th>
-                          <th className="px-3 py-1.5 text-left">Delivery fee</th>
+                          <th className="px-3 py-1.5 text-left">Base / Food fee</th>
+                          <th className="px-3 py-1.5 text-left">Grocery BG tax (5%)</th>
+                          <th className="px-3 py-1.5 text-left">Grocery user fee (incl. tax)</th>
                         </tr>
                       </thead>
                       <tbody>
                         {[0.5, 1, 2, 3, 5, 8, 10].map((km) => {
                           const r = previewDeliveryFee(km, sortedDistanceRules)
+                          const g = r && !r.error ? previewGroceryPricing(r.fee, feeSettings) : null
                           return (
                             <tr key={km} className="border-t border-emerald-100">
                               <td className="px-3 py-1.5">{km} km</td>
                               <td className="px-3 py-1.5">{r?.error ? <span className="text-red-600">Not available</span> : `Rs.${r?.fee}`}</td>
+                              <td className="px-3 py-1.5">{r?.error ? "-" : `Rs.${g?.deliveryGst ?? 0}`}</td>
+                              <td className="px-3 py-1.5 font-semibold text-blue-700">{r?.error ? "-" : `Rs.${g?.groceryUserDeliveryFee ?? 0}`}</td>
                             </tr>
                           )
                         })}
@@ -1143,6 +1199,26 @@ export default function FeeSettings() {
                     className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 outline-none transition-all"
                     placeholder="Leave empty for no limit"
                   />
+                </div>
+              </div>
+
+              {/* Grocery Free Platform Fee toggle */}
+              <div className="border-t border-slate-200 pt-6 mt-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Free Platform Fee (Grocery Section)</h3>
+                    <p className="text-xs text-slate-500 mt-1 max-w-xl">
+                      When enabled, orders from Grocery stores waive the ₹{Number(feeSettings.platformFee) || 0} platform fee (and its GST). Restaurant orders are unaffected.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 shrink-0 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={feeSettings.groceryFreePlatformFee === true}
+                      onChange={(e) => setFeeSettings((s) => ({ ...s, groceryFreePlatformFee: e.target.checked }))}
+                    />
+                    Enabled
+                  </label>
                 </div>
               </div>
 

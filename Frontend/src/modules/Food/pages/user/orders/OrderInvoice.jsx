@@ -9,6 +9,8 @@ import { Button } from "@food/components/ui/button"
 import { Badge } from "@food/components/ui/badge"
 import { useOrders } from "@food/context/OrdersContext"
 import { useCompanyName } from "@food/hooks/useCompanyName"
+import { getCustomerBillFees } from "@food/utils/groceryPricingDisplay"
+import { printThermalReceipt } from "@food/utils/thermalReceiptPrint"
 
 export default function OrderInvoice() {
   const companyName = useCompanyName()
@@ -77,85 +79,11 @@ export default function OrderInvoice() {
   }
 
   const handlePrint = () => {
-    const printWindow = window.open('', '_blank')
-    const printContent = invoiceRef.current.innerHTML
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Invoice - ${order.id}</title>
-          <style>
-            body {
-              font-family: Arial, sans-serif;
-              padding: 40px;
-              color: #333;
-            }
-            .invoice-header {
-              border-bottom: 2px solid var(--app-primary,#EB590E);
-              padding-bottom: 20px;
-              margin-bottom: 30px;
-            }
-            .invoice-title {
-              font-size: 32px;
-              font-weight: bold;
-              color: var(--app-primary,#EB590E);
-              margin-bottom: 10px;
-            }
-            .invoice-details {
-              display: grid;
-              grid-template-columns: 1fr 1fr;
-              gap: 20px;
-              margin: 30px 0;
-            }
-            .invoice-items {
-              margin: 30px 0;
-            }
-            table {
-              width: 100%;
-              border-collapse: collapse;
-              margin: 20px 0;
-            }
-            th, td {
-              padding: 12px;
-              text-align: left;
-              border-bottom: 1px solid #ddd;
-            }
-            th {
-              background-color: #fed7aa;
-              font-weight: bold;
-            }
-            .total-section {
-              margin-top: 30px;
-              text-align: right;
-            }
-            .total-row {
-              padding: 10px 0;
-              font-size: 18px;
-            }
-            .grand-total {
-              font-size: 24px;
-              font-weight: bold;
-              color: var(--app-primary,#EB590E);
-              border-top: 2px solid var(--app-primary,#EB590E);
-              padding-top: 10px;
-            }
-            @media print {
-              body { margin: 0; padding: 20px; }
-              .no-print { display: none; }
-            }
-          </style>
-        </head>
-        <body>
-          ${printContent}
-        </body>
-      </html>
-    `)
-    printWindow.document.close()
-    printWindow.focus()
-    setTimeout(() => {
-      printWindow.print()
-    }, 250)
+    printThermalReceipt(order, {
+      audience: "customer",
+      companyName,
+      preferPopup: true,
+    })
   }
 
   const handleDownloadPDF = () => {
@@ -286,36 +214,51 @@ export default function OrderInvoice() {
               </div>
 
               {/* Total Section */}
-              <div className="total-section mt-4 sm:mt-6">
-                <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
-                  <span>Subtotal:</span>
-                  <span>${order.subtotal.toFixed(2)}</span>
-                </div>
-                <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
-                  <span>Delivery Fee:</span>
-                  <span>${order.deliveryFee.toFixed(2)}</span>
-                </div>
-                <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
-                  <span>Tax:</span>
-                  <span>${order.tax.toFixed(2)}</span>
-                </div>
-                {surgeAmount > 0 && (
-                  <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
-                    <span>Surge Amount:</span>
-                    <span>${surgeAmount.toFixed(2)}</span>
+              {(() => {
+                const p = order.pricing || {}
+                const invoiceFees = getCustomerBillFees(
+                  p.deliveryFee !== undefined ? p : order,
+                  order?.restaurantId?.isRestaurant === false,
+                )
+                const displayDelivery = p.deliveryFee !== undefined ? invoiceFees.deliveryFee : Number(order.deliveryFee || 0)
+                const displayTax = p.tax !== undefined ? invoiceFees.tax : Number(order.tax || 0)
+                const surgeAmount = Number(p.surgeAmount ?? order.surgeAmount ?? 0)
+                const additionalCharges = Array.isArray(p.additionalCharges) ? p.additionalCharges : []
+                return (
+                  <div className="total-section mt-4 sm:mt-6">
+                    <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
+                      <span>Subtotal:</span>
+                      <span>₹{Number(order.subtotal ?? p.subtotal ?? 0).toFixed(2)}</span>
+                    </div>
+                    <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
+                      <span>Delivery Fee:</span>
+                      <span>₹{displayDelivery.toFixed(2)}</span>
+                    </div>
+                    {(!invoiceFees.isGrocery || displayTax > 0) && (
+                      <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
+                        <span>Tax:</span>
+                        <span>₹{displayTax.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {surgeAmount > 0 && (
+                      <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
+                        <span>Surge Amount:</span>
+                        <span>₹{surgeAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {additionalCharges.map((charge) => (
+                      <div key={charge.chargeId || charge.name} className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
+                        <span>{charge.name}:</span>
+                        <span>{charge.isFree ? (charge.freeLabel || "FREE") : `₹${Number(charge.chargedAmount || 0).toFixed(2)}`}</span>
+                      </div>
+                    ))}
+                    <div className="grand-total flex justify-between text-base sm:text-lg md:text-xl md:text-2xl pt-2 sm:pt-3 mt-2 sm:mt-3 border-t-2 border-[color:var(--app-primary,#EB590E)]">
+                      <span>Total:</span>
+                      <span>₹{Number(order.total ?? p.total ?? 0).toFixed(2)}</span>
+                    </div>
                   </div>
-                )}
-                {(Array.isArray(pricing.additionalCharges) ? pricing.additionalCharges : []).map((charge) => (
-                  <div key={charge.chargeId || charge.name} className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
-                    <span>{charge.name}:</span>
-                    <span>{charge.isFree ? (charge.freeLabel || "FREE") : `₹${Number(charge.chargedAmount || 0).toFixed(2)}`}</span>
-                  </div>
-                ))}
-                <div className="grand-total flex justify-between text-base sm:text-lg md:text-xl md:text-2xl pt-2 sm:pt-3 mt-2 sm:mt-3 border-t-2 border-[color:var(--app-primary,#EB590E)]">
-                  <span>Total:</span>
-                  <span>${order.total.toFixed(2)}</span>
-                </div>
-              </div>
+                )
+              })()}
 
               {/* Footer */}
               <div className="mt-6 sm:mt-8 pt-4 sm:pt-6 border-t text-center text-xs sm:text-sm text-muted-foreground">

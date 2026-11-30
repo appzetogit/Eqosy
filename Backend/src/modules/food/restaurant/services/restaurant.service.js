@@ -1517,7 +1517,9 @@ export async function attachActiveOffersToRestaurants(restaurants = []) {
         if (!activeOffers || activeOffers.length === 0) return restaurants;
 
         const offerByRestaurantId = new Map();
+        const adminOfferByRestaurantId = new Map();
         let globalOfferText = '';
+        let globalRestaurantOfferText = '';
 
         activeOffers.forEach((offer) => {
             const discountText =
@@ -1525,20 +1527,30 @@ export async function attachActiveOffersToRestaurants(restaurants = []) {
                     ? `${offer.discountValue}% OFF${offer.maxDiscount ? ` UPTO ₹${offer.maxDiscount}` : ''}`
                     : `FLAT ₹${offer.discountValue} OFF`;
             const formattedOffer = `${discountText} | USE ${offer.couponCode}`;
+            const isAdminOffer = String(offer.createdByRole || 'ADMIN').toUpperCase() !== 'RESTAURANT';
 
             if (offer.restaurantScope === 'selected' && offer.restaurantId) {
                 const rid = String(offer.restaurantId);
-                if (!offerByRestaurantId.has(rid)) {
+                if (isAdminOffer) {
+                    if (!adminOfferByRestaurantId.has(rid)) adminOfferByRestaurantId.set(rid, formattedOffer);
+                } else if (!offerByRestaurantId.has(rid)) {
                     offerByRestaurantId.set(rid, formattedOffer);
                 }
-            } else if (offer.restaurantScope === 'all' && !globalOfferText) {
-                globalOfferText = formattedOffer;
+            } else if (offer.restaurantScope === 'all') {
+                if (!isAdminOffer && !globalRestaurantOfferText) {
+                    globalRestaurantOfferText = formattedOffer;
+                } else if (!globalOfferText) {
+                    globalOfferText = formattedOffer;
+                }
             }
         });
 
         return restaurants.map((r) => {
             const rid = String(r._id || r.id || r.restaurantId || '');
-            const activeOffer = offerByRestaurantId.get(rid) || globalOfferText || r.offer || '';
+            const isGroceryStore = r?.isRestaurant === false;
+            const activeOffer = isGroceryStore
+                ? (offerByRestaurantId.get(rid) || globalRestaurantOfferText || r.offer || '')
+                : (offerByRestaurantId.get(rid) || adminOfferByRestaurantId.get(rid) || globalOfferText || r.offer || '');
             return {
                 ...r,
                 offer: activeOffer || r.offer || ''
@@ -1961,7 +1973,7 @@ export const listPublicOffers = async () => {
 
     const list = await FoodOffer.find(filter)
         .sort({ createdAt: -1 })
-        .populate({ path: 'restaurantId', select: 'restaurantName restaurantNameNormalized profileImage estimatedDeliveryTime rating' })
+        .populate({ path: 'restaurantId', select: 'restaurantName restaurantNameNormalized profileImage estimatedDeliveryTime rating isRestaurant' })
         .lean();
 
     const allOffers = list.map((o) => {
@@ -1995,7 +2007,9 @@ export const listPublicOffers = async () => {
             restaurantRating: typeof restaurant?.rating === 'number' ? restaurant.rating : 0,
             endDate: o.endDate || null,
             showInCart: o.showInCart !== false,
-            minOrderValue: o.minOrderValue ?? 0
+            minOrderValue: o.minOrderValue ?? 0,
+            createdByRole: o.createdByRole || 'ADMIN',
+            isRestaurant: restaurant ? restaurant.isRestaurant !== false : true
         };
     });
 

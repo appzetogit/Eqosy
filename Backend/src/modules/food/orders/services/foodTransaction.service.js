@@ -222,6 +222,13 @@ export async function updateTransactionStatus(orderId, kind, details = {}) {
     if (!transaction) return null;
 
     if (details.status) transaction.status = details.status;
+    if (details.paymentStatus) {
+        transaction.payment = {
+            ...(transaction.payment?.toObject?.() || transaction.payment || {}),
+            status: details.paymentStatus,
+        };
+        transaction.markModified('payment');
+    }
     if (details.razorpayPaymentId) transaction.gateway.razorpayPaymentId = details.razorpayPaymentId;
     if (details.razorpaySignature) transaction.gateway.razorpaySignature = details.razorpaySignature;
 

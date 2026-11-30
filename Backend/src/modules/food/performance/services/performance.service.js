@@ -991,6 +991,25 @@ export async function orderTimeline(orderRef) {
         FoodCancellationCase.findOne({ orderId: o._id }).select('stage status breakdown payMode refund').lean(),
     ]);
 
+    const payMethod = String(o.payment?.method || '').toLowerCase();
+    const payStatus = String(o.payment?.status || '').toLowerCase();
+    const orderStatusLower = String(o.orderStatus || '').toLowerCase();
+    const isCancelledOrder = orderStatusLower.includes('cancel') || orderStatusLower === 'returned_to_restaurant';
+    const isOnlinePaymentFailed =
+        payMethod === 'razorpay' &&
+        (payStatus === 'failed' || (isCancelledOrder && !['paid', 'refunded'].includes(payStatus)));
+    const restaurantTimelineStatus = ready
+        ? (prepLate > 0 ? 'late' : 'on_time')
+        : accepted
+        ? 'in_progress'
+        : isOnlinePaymentFailed
+        ? 'payment_failed'
+        : orderStatusLower === 'pending_payment'
+        ? 'awaiting_payment'
+        : isCancelledOrder
+        ? 'cancelled'
+        : 'not_accepted';
+
     return {
         orderId: String(o._id),
         orderLabel: o.order_id || String(o._id),
@@ -1005,7 +1024,7 @@ export async function orderTimeline(orderRef) {
             originalEta: at(o.prep?.originalEta),
             approvedEta: at(o.prep?.approvedEta),
             extended: Boolean(o.prep?.extended),
-            status: ready ? (prepLate > 0 ? 'late' : 'on_time') : accepted ? 'in_progress' : 'not_accepted',
+            status: restaurantTimelineStatus,
         },
         deliveryPartner: {
             name: riderDoc?.fullName || riderDoc?.name || '',

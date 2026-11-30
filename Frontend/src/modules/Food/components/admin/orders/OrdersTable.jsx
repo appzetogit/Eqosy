@@ -14,6 +14,8 @@ const getStatusColor = (orderStatus) => {
     "Cancelled by Restaurant": "bg-red-100 text-red-700",
     "Cancelled by User": "bg-orange-100 text-orange-700",
     "Payment Failed": "bg-red-100 text-red-700",
+    "Online Payment Failed": "bg-red-100 text-red-700",
+    "Awaiting Payment": "bg-amber-100 text-amber-700",
     "Refunded": "bg-sky-100 text-sky-700",
     "Dine In": "bg-indigo-100 text-indigo-700",
     "Offline Payments": "bg-slate-100 text-slate-700",
@@ -24,7 +26,8 @@ const getStatusColor = (orderStatus) => {
 const getPaymentStatusColor = (paymentStatus) => {
   if (paymentStatus === "Paid") return "text-emerald-600"
   if (paymentStatus === "Refunded") return "text-sky-600"
-  if (paymentStatus === "Unpaid" || paymentStatus === "Failed") return "text-red-600"
+  if (paymentStatus === "Unpaid" || paymentStatus === "Failed" || paymentStatus === "Online Payment Failed") return "text-red-600"
+  if (paymentStatus === "Awaiting Payment") return "text-amber-600"
   return "text-slate-600"
 }
 
@@ -413,7 +416,7 @@ export default function OrdersTable({
                       >
                         <Printer className="w-4 h-4" />
                       </button>
-                      {onCancelOrder && !["Delivered", "Canceled", "Cancelled by Restaurant", "Cancelled by User", "Payment Failed", "Refunded"].includes(order.orderStatus) && (
+                      {onCancelOrder && !["Delivered", "Canceled", "Cancelled by Restaurant", "Cancelled by User", "Payment Failed", "Online Payment Failed", "Refunded"].includes(order.orderStatus) && (
                         <button
                           onClick={() => onCancelOrder(order)}
                           disabled={cancelingOrderId === (order.id || order.orderId)}
@@ -444,6 +447,17 @@ export default function OrdersTable({
                       )}
                       {/* Show Refund button or Refunded status for cancelled orders with Online/Wallet payment (restaurant or user cancelled) */}
                       {(() => {
+                        const payStatusLower = String(order.paymentStatus || order.payment?.status || "").toLowerCase();
+                        const isPaymentFailedOrUnpaid =
+                          payStatusLower.includes("failed") ||
+                          payStatusLower === "pending" ||
+                          payStatusLower === "created" ||
+                          payStatusLower === "awaiting payment" ||
+                          payStatusLower === "unpaid" ||
+                          order.orderStatus === "Online Payment Failed" ||
+                          order.orderStatus === "Payment Failed";
+                        if (isPaymentFailedOrUnpaid) return false;
+
                         // Check if order is cancelled by restaurant or user
                         const isCancelled = order.orderStatus === "Cancelled by Restaurant" ||
                                           order.orderStatus === "Cancelled" ||

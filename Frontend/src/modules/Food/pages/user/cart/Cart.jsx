@@ -25,6 +25,7 @@ import { getRestaurantAvailabilityStatus } from "@food/utils/restaurantAvailabil
 import useAppBackNavigation from "@food/hooks/useAppBackNavigation"
 import { CartPageSkeleton } from "@food/components/ui/loading-skeletons"
 import { calculateDistance, getOrderDisplayDistance, formatOrderDistance } from "@food/utils/common"
+import { getCustomerBillFees } from "@food/utils/groceryPricingDisplay"
 import { calculateDistanceInKm, extractCoords } from "@food/utils/geoDistance"
 import { isModuleAuthenticated, clearModuleAuth, clearAuthData } from "@food/utils/auth"
 import zoopSound from "@food/assets/audio/zomato_sms.mp3"
@@ -1238,6 +1239,8 @@ function CartInner() {
       const allCoupons = []
       const uniqueCouponCodes = new Set()
 
+      const isGroceryCart = Boolean(cartContext.isGrocery || restaurantData?.isRestaurant === false)
+
       // Fetch coupons for each item in cart
       for (const cartItem of cart) {
         const couponItemId = cartItem.itemId || cartItem.id
@@ -1248,7 +1251,9 @@ function CartInner() {
 
         try {
           debugLog(`[CART-COUPONS] Fetching coupons for itemId: ${couponItemId}, name: ${cartItem.name}`)
-          const response = await restaurantAPI.getCouponsByItemIdPublic(restaurantId, couponItemId)
+          const response = await restaurantAPI.getCouponsByItemIdPublic(restaurantId, couponItemId, {
+            isGrocery: isGroceryCart,
+          })
 
           if (response?.data?.success && response?.data?.data?.coupons) {
             const coupons = response.data.data.coupons
@@ -1291,7 +1296,7 @@ function CartInner() {
     }
 
     fetchCouponsForCartItems()
-  }, [cart, restaurantId])
+  }, [cart, restaurantId, cartContext.isGrocery, restaurantData?.isRestaurant])
 
   const getActiveScheduledAtIso = () => (
     isScheduled && scheduledDate && scheduledTime && scheduledTimeAvailability.isValid
@@ -1450,12 +1455,14 @@ function CartInner() {
 
   // Use backend pricing only for fee-related bill values.
   const isPricingAvailable = Boolean(pricing)
+  const isGroceryOrder = Boolean(cartContext.isGrocery || restaurantData?.isRestaurant === false || pricing?.isGrocery)
+  const customerFees = getCustomerBillFees(pricing, isGroceryOrder)
   const subtotal = pricing?.subtotal ?? cart.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0)
-  const deliveryFee = Number(pricing?.deliveryFee ?? 0)
+  const deliveryFee = customerFees.deliveryFee
   const platformFee = Number(pricing?.platformFee ?? 0)
   const surgeAmount = Number(pricing?.surgeAmount || 0)
   const surgeTitle = pricing?.surgeTitle || "Surge Charge"
-  const gstCharges = Number(pricing?.tax ?? 0)
+  const gstCharges = customerFees.tax
   const discount = Number(pricing?.discount ?? (appliedCoupon ? Math.min(appliedCoupon.discount, subtotal * 0.5) : 0))
   const additionalCharges = Array.isArray(pricing?.additionalCharges) ? pricing.additionalCharges : []
   const additionalChargesTotal = Number(pricing?.additionalChargesTotal || 0)
@@ -1469,14 +1476,16 @@ function CartInner() {
       return {
         item: pricing.gstBreakdown.item || 0,
         platform: pricing.gstBreakdown.platform || 0,
-        delivery: pricing.gstBreakdown.delivery || 0
+        delivery: customerFees.deliveryGst,
+        serviceExtra: Number(pricing.gstBreakdown.surge || 0) + Number(pricing.gstBreakdown.additionalCharges || 0),
       };
     }
 
     return {
       item: 0,
       platform: 0,
-      delivery: 0
+      delivery: 0,
+      serviceExtra: 0,
     };
   };
   const gstBreakdown = getGstBreakdown();
@@ -1987,7 +1996,19 @@ function CartInner() {
     const payerPhone = String(payer.phone || "").replace(/\D/g, "").slice(-10)
     const companyName = await getCompanyNameAsync()
     const orderRef = order._id || order.orderId
+    const orderMongoOrRef = order?._id || order?.id || order?.orderMongoId
     const stopSpinner = () => setIsPlacingOrder(false)
+    let paymentHandled = false
+
+    const reportOnlinePaymentFailure = (reason, code = "") => {
+      if (!orderMongoOrRef && !razorpay?.orderId) return
+      void orderAPI.failPayment({
+        orderId: orderMongoOrRef ? String(orderMongoOrRef) : undefined,
+        razorpayOrderId: razorpay?.orderId || undefined,
+        reason,
+        code,
+      }).catch(() => {})
+    }
 
     await initRazorpayPayment({
       key: razorpay.key,
@@ -2000,6 +2021,7 @@ function CartInner() {
       prefill: { name: payer.name || "", email: payer.email || "", contact: payerPhone },
       notes: { orderId: orderRef, userId: payer.id || "", restaurantId: restaurantId || "unknown" },
       handler: async (response) => {
+        paymentHandled = true
         try {
           const verifyOrderId = order?._id || order?.id || order?.orderMongoId
           if (!verifyOrderId) throw new Error("Unable to verify payment: missing order id")
@@ -2023,13 +2045,22 @@ function CartInner() {
       },
       onError: (error) => {
         debugError("Razorpay payment error:", error)
-        if (error?.code !== 'PAYMENT_CANCELLED' && error?.message !== 'PAYMENT_CANCELLED') {
-          toast.error(error?.description || error?.message || "Payment failed. Tap Retry payment to try again.")
+        if (paymentHandled) return
+        const isCancelled = error?.code === 'PAYMENT_CANCELLED' || error?.message === 'PAYMENT_CANCELLED'
+        reportOnlinePaymentFailure(
+          isCancelled ? "Payment cancelled by user" : (error?.description || error?.reason || error?.message || "Payment failed"),
+          error?.code || "",
+        )
+        if (!isCancelled) {
+          toast.error(error?.description || error?.message || "Payment failed. Please try again.")
         }
         stopSpinner()
       },
       onClose: () => {
-        toast("Payment not completed. Tap \"Retry payment\" to continue with the same order.")
+        if (paymentHandled) return
+        reportOnlinePaymentFailure("Payment cancelled by user", "PAYMENT_CANCELLED")
+        pendingOnlineOrderRef.current = null
+        toast.error("Payment cancelled. Please try again to place your order.")
         stopSpinner()
       }
     })
@@ -3416,7 +3447,9 @@ function CartInner() {
                       >
                         Platform Fee
                       </button>
-                      <span className="text-gray-800 dark:text-gray-200 font-medium">{isPricingAvailable ? `${RUPEE_SYMBOL}${platformFee.toFixed(2)}` : "-"}</span>
+                      <span className={isPricingAvailable && platformFee === 0 ? "text-[color:var(--app-primary,#EB590E)] font-medium" : "text-gray-800 dark:text-gray-200 font-medium"}>
+                        {isPricingAvailable ? (platformFee === 0 ? "FREE" : `${RUPEE_SYMBOL}${platformFee.toFixed(2)}`) : "-"}
+                      </span>
                     </div>
                     {deliveryPartnerTip > 0 && (
                       <div className="flex justify-between text-sm">
@@ -3445,15 +3478,17 @@ function CartInner() {
                         )}
                       </div>
                     ))}
-                    <div className="flex justify-between text-sm items-center">
-                      <button
-                        onClick={() => setShowGstModal(true)}
-                        className="text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors underline decoration-dotted underline-offset-4 decoration-gray-400 dark:decoration-gray-500"
-                      >
-                        GST and Restaurant Charges
-                      </button>
-                      <span className="text-gray-800 dark:text-gray-200 font-medium">{isPricingAvailable ? `${RUPEE_SYMBOL}${gstCharges.toFixed(2)}` : "-"}</span>
-                    </div>
+                    {(!customerFees.isGrocery || gstCharges > 0) && (
+                      <div className="flex justify-between text-sm items-center">
+                        <button
+                          onClick={() => setShowGstModal(true)}
+                          className="text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors underline decoration-dotted underline-offset-4 decoration-gray-400 dark:decoration-gray-500"
+                        >
+                          {customerFees.isGrocery ? "GST and Charges" : "GST and Restaurant Charges"}
+                        </button>
+                        <span className="text-gray-800 dark:text-gray-200 font-medium">{isPricingAvailable ? `${RUPEE_SYMBOL}${gstCharges.toFixed(2)}` : "-"}</span>
+                      </div>
+                    )}
                     {isPricingAvailable && Number(pricing?.roundOff || 0) !== 0 && (
                       <div className="flex justify-between text-sm">
                         <span className="text-gray-600 dark:text-gray-400">Round off</span>
@@ -3693,7 +3728,9 @@ function CartInner() {
 
             {pricing?.codRestaurantEnabled === false && (
               <p className="text-xs font-semibold text-red-500 px-1">
-                This restaurant doesn't accept COD orders.
+                {Number(pricing?.codRestaurantMaxAmount) > 0
+                  ? `This restaurant accepts COD only for orders up to ${RUPEE_SYMBOL}${pricing.codRestaurantMaxAmount}.`
+                  : "This restaurant doesn't accept COD orders."}
               </p>
             )}
 
@@ -4386,10 +4423,18 @@ function CartInner() {
                         <span className="text-gray-700 dark:text-gray-300 pr-4">GST on platform fee</span>
                         <span className="text-gray-900 dark:text-gray-100 font-medium whitespace-nowrap">{RUPEE_SYMBOL}{gstBreakdown.platform.toFixed(2)}</span>
                       </div>
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-700 dark:text-gray-300">GST on delivery fee</span>
-                        <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{(gstBreakdown.delivery || 0).toFixed(2)}</span>
-                      </div>
+                      {!customerFees.isGrocery && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-700 dark:text-gray-300">GST on delivery fee</span>
+                          <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{(gstBreakdown.delivery || 0).toFixed(2)}</span>
+                        </div>
+                      )}
+                      {gstBreakdown.serviceExtra > 0 && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-700 dark:text-gray-300">GST on surge &amp; extra charges</span>
+                          <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{gstBreakdown.serviceExtra.toFixed(2)}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex justify-between text-sm font-bold text-gray-900 dark:text-white border-t border-gray-100 dark:border-gray-800 pt-3">
@@ -4598,10 +4643,18 @@ function CartInner() {
                         <span className="text-gray-700 dark:text-gray-300 pr-4">GST on platform fee</span>
                         <span className="text-gray-900 dark:text-gray-100 font-medium whitespace-nowrap">{RUPEE_SYMBOL}{gstBreakdown.platform.toFixed(2)}</span>
                       </div>
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-700 dark:text-gray-300">GST on delivery fee</span>
-                        <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{(gstBreakdown.delivery || 0).toFixed(2)}</span>
-                      </div>
+                      {!customerFees.isGrocery && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-700 dark:text-gray-300">GST on delivery fee</span>
+                          <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{(gstBreakdown.delivery || 0).toFixed(2)}</span>
+                        </div>
+                      )}
+                      {gstBreakdown.serviceExtra > 0 && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-700 dark:text-gray-300">GST on surge &amp; extra charges</span>
+                          <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{gstBreakdown.serviceExtra.toFixed(2)}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex justify-between text-sm font-bold text-gray-900 dark:text-white border-t border-gray-100 dark:border-gray-800 pt-3">
@@ -4850,10 +4903,18 @@ function CartInner() {
                         <span className="text-gray-700 dark:text-gray-300 pr-4">GST on platform fee</span>
                         <span className="text-gray-900 dark:text-gray-100 font-medium whitespace-nowrap">{RUPEE_SYMBOL}{gstBreakdown.platform.toFixed(2)}</span>
                       </div>
-                      <div className="flex justify-between text-sm">
-                        <span className="text-gray-700 dark:text-gray-300">GST on delivery fee</span>
-                        <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{(gstBreakdown.delivery || 0).toFixed(2)}</span>
-                      </div>
+                      {!customerFees.isGrocery && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-700 dark:text-gray-300">GST on delivery fee</span>
+                          <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{(gstBreakdown.delivery || 0).toFixed(2)}</span>
+                        </div>
+                      )}
+                      {gstBreakdown.serviceExtra > 0 && (
+                        <div className="flex justify-between text-sm">
+                          <span className="text-gray-700 dark:text-gray-300">GST on surge &amp; extra charges</span>
+                          <span className="text-gray-900 dark:text-gray-100 font-medium">{RUPEE_SYMBOL}{gstBreakdown.serviceExtra.toFixed(2)}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex justify-between text-sm font-bold text-gray-900 dark:text-white border-t border-gray-100 dark:border-gray-800 pt-3">

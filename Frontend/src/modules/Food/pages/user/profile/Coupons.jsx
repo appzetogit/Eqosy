@@ -4,9 +4,11 @@ import { ArrowLeft, Copy, MapPin, TicketPercent } from "lucide-react"
 import AnimatedPage from "@food/components/user/AnimatedPage"
 import { Button } from "@food/components/ui/button"
 import { restaurantAPI } from "@food/api"
+import { useGroceryMode } from "@food/hooks/useGroceryMode"
 import { toast } from "sonner"
 
 export default function Coupons() {
+  const isGrocery = useGroceryMode()
   const [loading, setLoading] = useState(true)
   const [offers, setOffers] = useState([])
 
@@ -18,8 +20,14 @@ export default function Coupons() {
         const res = await restaurantAPI.getPublicOffers()
         const list = res?.data?.data?.allOffers || res?.data?.allOffers || []
         if (!cancelled) {
-          // Only show offers meant to be visible to users (default true)
-          const visible = Array.isArray(list) ? list.filter((o) => o?.showInCart !== false) : []
+          // Only show offers meant to be visible to users (default true); exclude admin offers in Grocery mode.
+          const visible = Array.isArray(list)
+            ? list.filter((o) => {
+                if (o?.showInCart === false) return false
+                if (isGrocery && String(o?.createdByRole || "ADMIN").toUpperCase() !== "RESTAURANT") return false
+                return true
+              })
+            : []
           setOffers(visible)
         }
       } catch (e) {
@@ -32,7 +40,7 @@ export default function Coupons() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [isGrocery])
 
   const sortedOffers = useMemo(() => {
     if (!Array.isArray(offers)) return []

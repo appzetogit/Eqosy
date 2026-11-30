@@ -350,10 +350,21 @@ export const updateDeliveryAvailability = async (userId, payload) => {
     if (!partner) {
         throw new ValidationError('Delivery partner not found');
     }
-    const { status, latitude, longitude, selfieImageUrl, forceBypassForDev } = payload || {};
+    const { status, latitude, longitude, selfieImageUrl, forceBypassForDev, heading, speed, accuracy, orderId } = payload || {};
     let validStatus = 'offline';
     if (status === 'online' || status === true) validStatus = 'online';
     else if (status === 'offline' || status === false) validStatus = 'offline';
+
+    const numLat = Number(latitude);
+    const numLng = Number(longitude);
+    const hasValidCoords =
+        Number.isFinite(numLat) &&
+        Number.isFinite(numLng) &&
+        numLat >= -90 &&
+        numLat <= 90 &&
+        numLng >= -180 &&
+        numLng <= 180;
+    const isAlreadyOnlineLocationPing = partner.availabilityStatus === 'online' && validStatus === 'online' && hasValidCoords;
 
     const todayKey = new Date().toISOString().slice(0, 10);
 
@@ -363,16 +374,16 @@ export const updateDeliveryAvailability = async (userId, payload) => {
             err.code = 'ACCOUNT_ON_HOLD';
             throw err;
         }
-        // COD cash limit: must deposit (and be admin-verified) before going online again.
-        const { assertCashLimitNotBreached } = await import('./deliveryCashLimit.service.js');
-        await assertCashLimitNotBreached(partner._id);
+        if (!isAlreadyOnlineLocationPing) {
+            // COD cash limit: must deposit (and be admin-verified) before going online again.
+            const { assertCashLimitNotBreached } = await import('./deliveryCashLimit.service.js');
+            await assertCashLimitNotBreached(partner._id);
+        }
     }
 
-    if (validStatus === 'online' && !forceBypassForDev) {
+    if (validStatus === 'online' && !forceBypassForDev && !isAlreadyOnlineLocationPing) {
         // Step 0: Enforce GPS Location Check (Must have valid GPS coordinates to go online)
-        const numLatCheck = Number(latitude);
-        const numLngCheck = Number(longitude);
-        if (!Number.isFinite(numLatCheck) || !Number.isFinite(numLngCheck)) {
+        if (!hasValidCoords) {
             const err = new ValidationError('GPS location is required to go online. Please turn on your GPS/Location and try again.');
             err.code = 'GPS_REQUIRED';
             throw err;
@@ -475,9 +486,7 @@ export const updateDeliveryAvailability = async (userId, payload) => {
     }
 
     partner.availabilityStatus = validStatus;
-    const numLat = Number(latitude);
-    const numLng = Number(longitude);
-    if (Number.isFinite(numLat) && Number.isFinite(numLng)) {
+    if (hasValidCoords) {
         partner.lastLocation = {
             type: 'Point',
             coordinates: [numLng, numLat]
@@ -489,6 +498,46 @@ export const updateDeliveryAvailability = async (userId, payload) => {
         partner.lastLocationAt = new Date();
     }
     await partner.save();
+
+    if (validStatus === 'online' && hasValidCoords) {
+        try {
+            const activeOrderQuery = {
+                'dispatch.deliveryPartnerId': partner._id,
+                orderStatus: {
+                    $in: ['confirmed', 'preparing', 'ready_for_pickup', 'reached_pickup', 'picked_up', 'reached_drop']
+                },
+            };
+            if (orderId) {
+                if (mongoose.Types.ObjectId.isValid(String(orderId))) {
+                    activeOrderQuery._id = new mongoose.Types.ObjectId(String(orderId));
+                } else {
+                    activeOrderQuery.orderId = String(orderId);
+                }
+            }
+            const activeOrder = await FoodOrder.findOne(activeOrderQuery)
+                .select('_id orderId userId restaurantId')
+                .sort({ createdAt: -1 })
+                .lean();
+
+            if (activeOrder) {
+                const { syncRiderTrackingUpdate } = await import('../../orders/services/riderTrackingSync.service.js');
+                await syncRiderTrackingUpdate({
+                    deliveryPartnerId: partner._id,
+                    orderId: activeOrder.orderId || activeOrder._id,
+                    userId: activeOrder.userId || null,
+                    restaurantId: activeOrder.restaurantId || null,
+                    lat: numLat,
+                    lng: numLng,
+                    heading,
+                    speed,
+                    accuracy,
+                });
+            }
+        } catch (trackErr) {
+            logger.warn(`Background location tracking sync skipped: ${trackErr.message}`);
+        }
+    }
+
     return {
         availabilityStatus: partner.availabilityStatus,
         onlineSelfie: partner.onlineSelfie || {}

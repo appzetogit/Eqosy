@@ -311,12 +311,17 @@ export async function calculateOrderPricing(userId, dto) {
   }
   const feeSettings = feeDoc;
 
+  const isGrocery = restaurant.isRestaurant === false;
+  const isGroceryFreePlatformFee = isGrocery && feeSettings.groceryFreePlatformFee === true;
+
   const packagingFee = 0;
   const configuredPlatformFee = Number(feeSettings.platformFee);
   if (!Number.isFinite(configuredPlatformFee) || configuredPlatformFee < 0) {
     throw new ValidationError('Platform fee is not configured. Please save it in Delivery & Platform Fee settings.');
   }
-  const platformFee = Math.round(configuredPlatformFee * 100) / 100;
+  const platformFee = isGroceryFreePlatformFee
+    ? 0
+    : Math.round(configuredPlatformFee * 100) / 100;
   const incentiveRule = feeSettings.deliveryPartnerIncentiveRule || {
     isEnabled: false,
     minOrderAmount: 0,
@@ -556,6 +561,9 @@ export async function calculateOrderPricing(userId, dto) {
       const statusOk = offer.status === "active";
       const startOk = !offer.startDate || now >= new Date(offer.startDate);
       const endOk = !offer.endDate || now < new Date(offer.endDate);
+      const isAdminOffer = String(offer.createdByRole || "ADMIN").toUpperCase() !== "RESTAURANT";
+      // Any offer created by admin cannot be applied to Grocery section orders (isRestaurant === false).
+      const groceryOk = !(isGrocery && isAdminOffer);
       const scopeOk =
         offer.restaurantScope !== "selected" ||
         String(offer.restaurantId || "") === String(dto.restaurantId || "");
@@ -597,6 +605,7 @@ export async function calculateOrderPricing(userId, dto) {
         statusOk &&
         startOk &&
         endOk &&
+        groceryOk &&
         scopeOk &&
         minOk &&
         usageOk &&
@@ -636,7 +645,6 @@ export async function calculateOrderPricing(userId, dto) {
 
   // Grocery outlets (isRestaurant === false): items carry 0% GST. Only the service charges are taxed:
   // delivery fee 5%, platform fee + surge + additional charges (small cart etc.) 18%.
-  const isGrocery = restaurant.isRestaurant === false;
   const GROCERY_DELIVERY_GST_RATE = 5;
   const GROCERY_SERVICE_GST_RATE = 18;
 
@@ -660,6 +668,14 @@ export async function calculateOrderPricing(userId, dto) {
     item: itemGst, platform: platformGst, delivery: deliveryGst, additionalCharges: additionalChargesGst, surge: surgeGst,
     ...(isGrocery ? { rates: { item: 0, delivery: GROCERY_DELIVERY_GST_RATE, platform: GROCERY_SERVICE_GST_RATE, surge: GROCERY_SERVICE_GST_RATE, additionalCharges: GROCERY_SERVICE_GST_RATE } } : {}),
   };
+  // For Grocery orders, the customer-facing delivery charge includes delivery GST (calculated in background
+  // for admin & tax accounting) so users only see the tax-inclusive delivery fee, not a separate delivery tax.
+  const userDeliveryFee = isGrocery
+    ? Math.round((deliveryFee + deliveryGst) * 100) / 100
+    : deliveryFee;
+  const userTax = isGrocery
+    ? Math.max(0, Math.round((tax - deliveryGst) * 100) / 100)
+    : tax;
 
   const rawTotal = Math.max(
     0,
@@ -684,6 +700,9 @@ export async function calculateOrderPricing(userId, dto) {
       tax,
       gstRate: isGrocery ? 0 : configuredGstRate,
       gstBreakdown,
+      isGrocery,
+      userDeliveryFee,
+      userTax,
       packagingFee,
       deliveryFee,
       distanceKm: Math.round(Number(distanceKm || 0) * 10) / 10,
@@ -697,13 +716,14 @@ export async function calculateOrderPricing(userId, dto) {
       deliveryPartnerIncentiveAmount,
       deliveryPartnerIncentiveEligible,
       platformFee,
+      groceryFreePlatformFee: isGroceryFreePlatformFee,
       surgeAmount,
       surgeTitle,
       additionalCharges,
       additionalChargesTotal,
       penaltyAmount,
       cancellationPenaltyAmount,
-      // COD follows the restaurant's own maximum COD order amount (0 = no COD, default 300).
+      // COD follows the restaurant's own maximum COD order amount (0 = no COD, default 500).
       codRestaurantEnabled: isWithinRestaurantCodLimit(restaurant, total),
       codRestaurantMaxAmount: getRestaurantCodMaxOrderAmount(restaurant),
       codBlocked: Boolean(codStatus.blocked),

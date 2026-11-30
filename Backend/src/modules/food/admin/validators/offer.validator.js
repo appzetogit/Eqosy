@@ -9,16 +9,23 @@ const createOfferSchema = z.object({
     customerScope: z.enum(['all', 'first-time']).default('all'),
     restaurantScope: z.enum(['all', 'selected']).default('all'),
     restaurantId: z.string().optional(),
-    endDate: z.string().optional().or(z.literal('')).or(z.undefined()),
-    startDate: z.string().optional().or(z.literal('')).or(z.undefined()),
-    minOrderValue: z.number().min(0).optional(),
-    maxDiscount: z.number().min(0).optional(),
-    usageLimit: z.number().min(0).optional(),
-    perUserLimit: z.number().min(0).optional(),
-    isFirstOrderOnly: z.boolean().optional()
+    endDate: z.string().nullable().optional().or(z.literal('')).or(z.undefined()),
+    startDate: z.string().nullable().optional().or(z.literal('')).or(z.undefined()),
+    minOrderValue: z.number().min(0).nullable().optional(),
+    maxDiscount: z.number().min(0).nullable().optional(),
+    usageLimit: z.number().min(0).nullable().optional(),
+    perUserLimit: z.number().min(0).nullable().optional(),
+    isFirstOrderOnly: z.boolean().optional(),
+    status: z.enum(['active', 'paused', 'inactive']).optional()
 });
 
-export const validateCreateOfferDto = (body) => {
+const parseOptionalNumber = (val) => {
+    if (val === null || val === '') return null;
+    if (val === undefined) return undefined;
+    return Number(val);
+};
+
+const parseOfferDto = (body, { isUpdate = false } = {}) => {
     const normalized = {
         ...body,
         couponCode: typeof body?.couponCode === 'string' ? body.couponCode.trim() : body?.couponCode,
@@ -27,13 +34,14 @@ export const validateCreateOfferDto = (body) => {
         customerScope: body?.customerScope,
         restaurantScope: body?.restaurantScope,
         restaurantId: body?.restaurantId ? String(body.restaurantId) : undefined,
-        endDate: body?.endDate ? String(body.endDate) : undefined,
-        startDate: body?.startDate ? String(body.startDate) : undefined,
-        minOrderValue: body?.minOrderValue !== undefined ? Number(body.minOrderValue) : undefined,
-        maxDiscount: body?.maxDiscount !== undefined ? Number(body.maxDiscount) : undefined,
-        usageLimit: body?.usageLimit !== undefined ? Number(body.usageLimit) : undefined,
-        perUserLimit: body?.perUserLimit !== undefined ? Number(body.perUserLimit) : undefined,
-        isFirstOrderOnly: body?.isFirstOrderOnly !== undefined ? Boolean(body.isFirstOrderOnly) : undefined
+        endDate: body?.endDate === null ? null : body?.endDate ? String(body.endDate) : (isUpdate ? null : undefined),
+        startDate: body?.startDate === null ? null : body?.startDate ? String(body.startDate) : (isUpdate ? null : undefined),
+        minOrderValue: parseOptionalNumber(body?.minOrderValue),
+        maxDiscount: parseOptionalNumber(body?.maxDiscount),
+        usageLimit: parseOptionalNumber(body?.usageLimit),
+        perUserLimit: parseOptionalNumber(body?.perUserLimit),
+        isFirstOrderOnly: body?.isFirstOrderOnly !== undefined ? Boolean(body.isFirstOrderOnly) : undefined,
+        status: body?.status !== undefined ? String(body.status) : undefined
     };
 
     const result = createOfferSchema.safeParse(normalized);
@@ -47,18 +55,18 @@ export const validateCreateOfferDto = (body) => {
         }
     }
 
-    const endDate = result.data.endDate ? new Date(`${result.data.endDate}T00:00:00.000Z`) : undefined;
+    const endDate = result.data.endDate ? new Date(`${result.data.endDate}T00:00:00.000Z`) : (result.data.endDate === null ? null : undefined);
     if (endDate && Number.isNaN(endDate.getTime())) {
         throw new ValidationError('Invalid endDate');
     }
-    const startDate = result.data.startDate ? new Date(`${result.data.startDate}T00:00:00.000Z`) : undefined;
+    const startDate = result.data.startDate ? new Date(`${result.data.startDate}T00:00:00.000Z`) : (result.data.startDate === null ? null : undefined);
     if (startDate && Number.isNaN(startDate.getTime())) {
         throw new ValidationError('Invalid startDate');
     }
-    if (endDate && startDate && endDate.getTime() <= startDate.getTime()) {
-        throw new ValidationError('endDate must be after startDate');
+    if (endDate && startDate && endDate.getTime() < startDate.getTime()) {
+        throw new ValidationError('endDate must be on or after startDate');
     }
-    if (endDate && endDate.getTime() <= Date.now()) {
+    if (!isUpdate && endDate && endDate.getTime() <= Date.now()) {
         throw new ValidationError('endDate must be a future date');
     }
     // Business rule: percentage coupon must have maxDiscount; flat ignores it
@@ -69,7 +77,7 @@ export const validateCreateOfferDto = (body) => {
         }
         maxDiscount = Math.max(0, Number(maxDiscount) || 0);
     } else {
-        maxDiscount = undefined; // ignore for flat-price
+        maxDiscount = isUpdate ? null : undefined; // ignore for flat-price
     }
 
     return {
@@ -85,9 +93,14 @@ export const validateCreateOfferDto = (body) => {
         maxDiscount,
         usageLimit: result.data.usageLimit,
         perUserLimit: result.data.perUserLimit,
-        isFirstOrderOnly: result.data.isFirstOrderOnly
+        isFirstOrderOnly: result.data.isFirstOrderOnly,
+        ...(result.data.status !== undefined ? { status: result.data.status } : {})
     };
 };
+
+export const validateCreateOfferDto = (body) => parseOfferDto(body, { isUpdate: false });
+
+export const validateUpdateOfferDto = (body) => parseOfferDto(body, { isUpdate: true });
 
 const cartVisibilitySchema = z.object({
     itemId: z.string().min(1, 'itemId is required'),

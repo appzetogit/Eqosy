@@ -426,6 +426,7 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
       heading: heading || 0,
       speed: speed || 0,
       accuracy,
+      ...(orderId ? { orderId } : {}),
       ...(onlineSelfieRef.current?.imageUrl
         ? { selfieImageUrl: onlineSelfieRef.current.imageUrl }
         : {}),
@@ -1242,10 +1243,14 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
 
     document.addEventListener('visibilitychange', handleReopen);
     window.addEventListener('focus', handleReopen);
+    window.addEventListener('pageshow', handleReopen);
+    window.addEventListener('online', autoFetchCurrentLocation);
 
     return () => {
       document.removeEventListener('visibilitychange', handleReopen);
       window.removeEventListener('focus', handleReopen);
+      window.removeEventListener('pageshow', handleReopen);
+      window.removeEventListener('online', autoFetchCurrentLocation);
     };
   }, [isOnline, setRiderLocation, publishLiveRiderLocation]);
 
@@ -2064,6 +2069,11 @@ export default function DeliveryHomeV2({ tab = 'feed' }) {
                       return res;
                     }}
                     onClose={() => setShowVerification(false)}
+                    onOrderUpdated={(updatedOrder) => {
+                      if (updatedOrder && activeOrder) {
+                        setActiveOrder({ ...activeOrder, ...updatedOrder });
+                      }
+                    }}
                     onReturnStatusChange={setReturnStatus}
                     onReturned={() => {
                       setShowVerification(false);

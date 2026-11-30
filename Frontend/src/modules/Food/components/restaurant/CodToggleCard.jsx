@@ -3,7 +3,7 @@ import { Banknote, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { restaurantAPI } from "@food/api"
 
-const DEFAULT_COD_MAX_ORDER_AMOUNT = 300
+const DEFAULT_COD_MAX_ORDER_AMOUNT = 500
 
 const readMax = (restaurant) => {
   const n = Number(restaurant?.codMaxOrderAmount)
@@ -104,7 +104,7 @@ export default function CodToggleCard({ className = "" }) {
             disabled={!loaded || saving}
             onChange={(e) => setValue(e.target.value.replace(/\D/g, "").slice(0, 6))}
             className="w-full bg-transparent py-2 text-base font-bold text-gray-900 outline-none"
-            placeholder="300"
+            placeholder="500"
           />
         </div>
         <button

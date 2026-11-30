@@ -389,9 +389,14 @@ export default function OrdersPage({ statusKey = "all" }) {
         )
 
         if (withRingCheck && !isFirstLoadRef.current && statusKey === "all") {
-          const hasNewOrder = [...nextOrderIds].some(
-            (id) => !seenOrderIdsRef.current.has(id),
-          )
+          const hasNewOrder = nextOrders.some((order) => {
+            const id = order?.id || order?._id || order?.orderId
+            if (!id || seenOrderIdsRef.current.has(id)) return false
+            const st = String(order?.orderStatus || order?.status || "").toLowerCase()
+            const paySt = String(order?.payment?.status || order?.paymentStatus || "").toLowerCase()
+            if (st === "pending_payment" || st.includes("cancel") || paySt === "failed") return false
+            return true
+          })
           if (hasNewOrder) {
             activeOrderAlertRef.current = { orderId: "polling-new-order" }
             playDefaultRing()
@@ -464,27 +469,44 @@ export default function OrdersPage({ statusKey = "all" }) {
       )
 
       const paymentMethod = order.payment?.method || order.paymentMethod || ""
+      const paymentMethodLower = String(paymentMethod || "").toLowerCase()
+      const isOnlinePaymentMethod =
+        paymentMethodLower === "razorpay" || paymentMethodLower === "online"
+
       let paymentType = order.paymentType
       if (!paymentType) {
-        if (paymentMethod === "cash" || paymentMethod === "cod") paymentType = "Cash on Delivery"
-        else if (paymentMethod === "wallet") paymentType = "Wallet"
+        if (paymentMethodLower === "cash" || paymentMethodLower === "cod") paymentType = "Cash on Delivery"
+        else if (paymentMethodLower === "wallet") paymentType = "Wallet"
         else if (paymentMethod) paymentType = "Online"
         else paymentType = "N/A"
       }
 
       const paymentStatusRaw = order.payment?.status || ""
+      const paymentStatusLower = String(paymentStatusRaw || "").toLowerCase()
+      const backendStatus = String(order.orderStatus || "").toLowerCase()
+      const isCancelledBackend = backendStatus.includes("cancel")
+      const isPaidLikePayment = ["paid", "authorized", "captured", "settled", "refunded"].includes(paymentStatusLower)
+      const isOnlinePaymentFailed =
+        isOnlinePaymentMethod &&
+        (paymentStatusLower === "failed" || (isCancelledBackend && !isPaidLikePayment))
+
       let paymentStatus = order.paymentStatus
-      if (!paymentStatus) {
-        const s = String(paymentStatusRaw || "").toLowerCase()
-        if (s === "refunded") paymentStatus = "Refunded"
-        else if (s === "paid" || s === "authorized" || s === "captured" || s === "settled") paymentStatus = "Paid"
-        else if (s === "failed") paymentStatus = "Failed"
+      if (isOnlinePaymentFailed) {
+        paymentStatus = "Online Payment Failed"
+      } else if (!paymentStatus) {
+        if (paymentStatusLower === "refunded") paymentStatus = "Refunded"
+        else if (["paid", "authorized", "captured", "settled"].includes(paymentStatusLower)) paymentStatus = "Paid"
+        else if (paymentStatusLower === "failed") paymentStatus = "Failed"
+        else if (backendStatus === "pending_payment") paymentStatus = "Awaiting Payment"
         else paymentStatus = "Pending"
       }
 
-      const backendStatus = String(order.orderStatus || "").toLowerCase()
       let displayStatus = order.orderStatus
-      if (!backendStatus || backendStatus === "created" || backendStatus === "confirmed") {
+      if (isOnlinePaymentFailed) {
+        displayStatus = "Online Payment Failed"
+      } else if (backendStatus === "pending_payment") {
+        displayStatus = "Awaiting Payment"
+      } else if (!backendStatus || backendStatus === "created" || backendStatus === "confirmed") {
         displayStatus = "Pending"
       } else if (backendStatus === "preparing" || backendStatus === "ready_for_pickup") {
         displayStatus = "Processing"
@@ -604,8 +626,6 @@ export default function OrdersPage({ statusKey = "all" }) {
   }, [statusKey, fetchOrders])
 
   useEffect(() => {
-    if (statusKey !== "all") return undefined
-
     const backendUrl = resolveSocketOrigin(API_BASE_URL)
 
     const socket = io(backendUrl, {
@@ -619,6 +639,18 @@ export default function OrdersPage({ statusKey = "all" }) {
     socketRef.current = socket
 
     const handleIncomingRealtimeOrder = (payload = {}) => {
+      if (statusKey !== "all") {
+        fetchOrders({ silent: true, withRingCheck: false })
+        return
+      }
+
+      const statusStr = String(payload?.orderStatus || payload?.status || "").toLowerCase()
+      const payStr = String(payload?.paymentStatus || payload?.payment?.status || "").toLowerCase()
+      if (statusStr === "pending_payment" || statusStr.includes("cancel") || payStr === "failed") {
+        fetchOrders({ silent: true, withRingCheck: false })
+        return
+      }
+
       // Zone-scope check: subadmins with assigned food zones only see orders in their zones
       const currentAdmin = getCurrentUser("admin")
       if (currentAdmin && !isFoodSuperAdminLike(currentAdmin)) {
@@ -671,8 +703,7 @@ export default function OrdersPage({ statusKey = "all" }) {
       fetchOrders({ silent: true, withRingCheck: false })
     }
 
-    const handleOrderCancelled = (payload = {}) => {
-      debugLog("Order cancelled event received in Admin OrdersPage:", payload)
+    const stopRingSound = () => {
       activeOrderAlertRef.current = null
       stopAlertLoop()
       if (notificationAudioRef.current) {
@@ -683,11 +714,38 @@ export default function OrdersPage({ statusKey = "all" }) {
         fallbackAudioRef.current.pause()
         fallbackAudioRef.current.currentTime = 0
       }
+    }
+
+    const handleOrderCancelled = (payload = {}) => {
+      debugLog("Order cancelled event received in Admin OrdersPage:", payload)
+      stopRingSound()
       const orderId = payload?.orderId || payload?.orderMongoId || payload?.displayId || ""
       if (orderId) {
         toast.error(`Order #${orderId} was cancelled by user`)
       }
       fetchOrders({ silent: true, withRingCheck: false })
+    }
+
+    const handleOnlinePaymentFailed = (payload = {}) => {
+      debugLog("Order payment failed event received in Admin OrdersPage:", payload)
+      stopRingSound()
+      const orderId = payload?.orderId || payload?.orderMongoId || payload?.displayId || ""
+      if (orderId) {
+        toast.error(`Online payment failed for Order #${orderId}`)
+      }
+      fetchOrders({ silent: true, withRingCheck: false })
+    }
+
+    const handleOrderStatusUpdate = (payload = {}) => {
+      const statusStr = String(payload?.orderStatus || payload?.status || "").toLowerCase()
+      const payStr = String(payload?.paymentStatus || payload?.payment?.status || "").toLowerCase()
+      if (payStr === "failed") {
+        handleOnlinePaymentFailed(payload)
+      } else if (statusStr.includes("cancel")) {
+        handleOrderCancelled(payload)
+      } else {
+        fetchOrders({ silent: true, withRingCheck: false })
+      }
     }
 
     socket.on("connect", () => {
@@ -696,20 +754,15 @@ export default function OrdersPage({ statusKey = "all" }) {
     socket.on("admin_new_order", handleIncomingRealtimeOrder)
     socket.on("play_notification_sound", handleIncomingRealtimeOrder)
     socket.on("order_cancelled", handleOrderCancelled)
-    socket.on("order_status_update", (payload = {}) => {
-      const statusStr = String(payload?.orderStatus || payload?.status || "").toLowerCase()
-      if (statusStr.includes("cancel")) {
-        handleOrderCancelled(payload)
-      } else {
-        fetchOrders({ silent: true, withRingCheck: false })
-      }
-    })
+    socket.on("order_payment_failed", handleOnlinePaymentFailed)
+    socket.on("order_status_update", handleOrderStatusUpdate)
 
     return () => {
       socket.off("admin_new_order", handleIncomingRealtimeOrder)
       socket.off("play_notification_sound", handleIncomingRealtimeOrder)
       socket.off("order_cancelled", handleOrderCancelled)
-      socket.off("order_status_update", handleOrderCancelled)
+      socket.off("order_payment_failed", handleOnlinePaymentFailed)
+      socket.off("order_status_update", handleOrderStatusUpdate)
       socket.disconnect()
       socketRef.current = null
     }

@@ -147,12 +147,12 @@ const restaurantSchema = new mongoose.Schema(
     },
     /**
      * Highest order total (Rs) this restaurant takes as Cash on Delivery. Orders above it must be paid online.
-     * 0 = no COD orders at all. Missing on older restaurants = DEFAULT_COD_MAX_ORDER_AMOUNT (300).
+     * 0 = no COD orders at all. Missing on older restaurants = DEFAULT_COD_MAX_ORDER_AMOUNT (500).
      */
     codMaxOrderAmount: {
       type: Number,
       min: 0,
-      default: 300,
+      default: 500,
     },
     isSponsored: {
       type: Boolean,

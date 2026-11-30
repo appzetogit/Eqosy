@@ -196,9 +196,22 @@ export default function RegularOrderReport() {
               order.customerName ||
               "N/A"
 
+            const paymentMethodLower = String(order.payment?.method || order.paymentMethod || "").toLowerCase()
+            const paymentStatusLower = String(order.payment?.status || order.paymentStatus || "").toLowerCase()
+            const isOnlinePaymentMethod = paymentMethodLower === "razorpay" || paymentMethodLower === "online"
             const backendStatus = String(order.orderStatus || "").toLowerCase()
+            const isCancelledBackend = backendStatus.includes("cancel")
+            const isPaidLikePayment = ["paid", "authorized", "captured", "settled", "refunded"].includes(paymentStatusLower)
+            const isOnlinePaymentFailed =
+              isOnlinePaymentMethod &&
+              (paymentStatusLower === "failed" || (isCancelledBackend && !isPaidLikePayment))
+
             let displayStatus = order.orderStatus
-            if (!backendStatus || backendStatus === "created" || backendStatus === "confirmed") {
+            if (isOnlinePaymentFailed) {
+              displayStatus = "Online Payment Failed"
+            } else if (backendStatus === "pending_payment") {
+              displayStatus = "Awaiting Payment"
+            } else if (!backendStatus || backendStatus === "created" || backendStatus === "confirmed") {
               displayStatus = "Pending"
             } else if (backendStatus === "preparing" || backendStatus === "ready_for_pickup") {
               displayStatus = "Processing"

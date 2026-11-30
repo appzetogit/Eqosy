@@ -27,6 +27,7 @@ import {
   Truck
 } from "lucide-react"
 import AnimatedPage from "@food/components/user/AnimatedPage"
+import { getCustomerBillFees } from "@food/utils/groceryPricingDisplay"
 import { Card, CardContent } from "@food/components/ui/card"
 import { Button } from "@food/components/ui/button"
 import {
@@ -449,8 +450,16 @@ const transformOrderForTracking = (apiOrder, previousOrder = null, explicitResta
     deliveryState: apiOrder?.deliveryState || previousOrder?.deliveryState || null,
     createdAt: apiOrder?.createdAt || previousOrder?.createdAt || null,
     totalAmount: apiOrder?.pricing?.total || apiOrder?.totalAmount || previousOrder?.totalAmount || 0,
-    deliveryFee: apiOrder?.pricing?.deliveryFee || apiOrder?.deliveryFee || previousOrder?.deliveryFee || 0,
-    gst: apiOrder?.pricing?.tax || apiOrder?.pricing?.gst || apiOrder?.gst || apiOrder?.tax || previousOrder?.gst || 0,
+    ...(() => {
+      const fees = getCustomerBillFees(
+        apiOrder?.pricing,
+        apiOrder?.restaurantId?.isRestaurant === false || previousOrder?.pricing?.isGrocery,
+      )
+      return {
+        deliveryFee: apiOrder?.pricing ? fees.deliveryFee : (apiOrder?.deliveryFee || previousOrder?.deliveryFee || 0),
+        gst: apiOrder?.pricing ? fees.tax : (apiOrder?.gst || apiOrder?.tax || previousOrder?.gst || 0),
+      }
+    })(),
     packagingFee: apiOrder?.pricing?.packagingFee || apiOrder?.packagingFee || 0,
     platformFee: apiOrder?.pricing?.platformFee || apiOrder?.platformFee || 0,
     surgeAmount: apiOrder?.pricing?.surgeAmount || apiOrder?.surgeAmount || previousOrder?.surgeAmount || 0,

@@ -17,6 +17,7 @@ import * as foodTransactionService from './foodTransaction.service.js';
 import {
   buildOrderIdentityFilter,
   enqueueOrderEvent,
+  sanitizeOrderForExternal,
 } from './order.helpers.js';
 
 export async function syncRazorpayQrPayment(orderDoc) {
@@ -85,7 +86,13 @@ export async function syncRazorpayQrPayment(orderDoc) {
   if (isPaid) {
     await FoodOrder.updateOne(
       { _id: orderId },
-      { $set: { 'payment.status': 'paid', 'payment.qr.status': 'paid' } }
+      {
+        $set: {
+          'payment.method': 'razorpay_qr',
+          'payment.status': 'paid',
+          'payment.qr.status': 'paid',
+        },
+      }
     );
   }
 
@@ -100,11 +107,10 @@ export async function createCollectQr(
   deliveryPartnerId,
   customerInfo = {},
 ) {
-  const query = mongoose.Types.ObjectId.isValid(orderId)
-    ? { _id: orderId }
-    : { orderId };
+  const identity = buildOrderIdentityFilter(orderId);
+  if (!identity) throw new ValidationError('Order id required');
 
-  const order = await FoodOrder.findOne(query)
+  const order = await FoodOrder.findOne(identity)
     .populate('userId', 'name email phone')
     .lean();
 
@@ -116,7 +122,10 @@ export async function createCollectQr(
   }
   const tx = await FoodTransaction.findOne({ orderId: order._id }).lean();
   const payment = tx?.payment || order.payment || {};
-  if (payment.method !== 'cash' && payment.status === 'paid') {
+  if (
+    payment.method !== 'cash' &&
+    ['paid', 'partially_paid', 'captured', 'authorized', 'settled'].includes(String(payment.status || '').toLowerCase())
+  ) {
     throw new ValidationError('Order already paid');
   }
 
@@ -238,7 +247,9 @@ export async function createCollectQr(
         'payment.status': 'pending_qr',
         'payment.qr.paymentLinkId': link.id,
         'payment.qr.shortUrl': link.short_url,
+        'payment.qr.imageUrl': link.short_url,
         'payment.qr.status': link.status || 'created',
+        'payment.qr.expiresAt': link.expire_by ? new Date(link.expire_by * 1000) : null,
       }
     }
   );
@@ -343,28 +354,61 @@ export async function getPaymentStatus(orderId, deliveryPartnerId) {
 
 
 export async function switchToCash(orderId, deliveryPartnerId) {
-  const query = mongoose.Types.ObjectId.isValid(orderId)
-    ? { _id: orderId }
-    : { orderId };
+  const identity = buildOrderIdentityFilter(orderId);
+  if (!identity) throw new ValidationError('Order id required');
 
-  const order = await FoodOrder.findOne(query).lean();
+  const order = await FoodOrder.findOne(identity).lean();
   if (!order) throw new NotFoundError('Order not found');
-  if (order.dispatch.deliveryPartnerId?.toString() !== deliveryPartnerId.toString()) {
+  if (order.dispatch?.deliveryPartnerId?.toString() !== deliveryPartnerId.toString()) {
     throw new ForbiddenError('Not your order');
   }
 
-  // Reset payment method to cash in FoodTransaction
-  await FoodTransaction.updateOne(
-    { orderId: order._id },
-    {
-      $set: {
-        paymentMethod: 'cash',
-        'payment.method': 'cash',
-        'payment.status': 'cod_pending',
-        'payment.qr': {} // Clear QR info
-      }
+  const tx = await FoodTransaction.findOne({ orderId: order._id }).lean();
+  const currentMethod = String(tx?.payment?.method || order.payment?.method || 'cash').toLowerCase();
+  const currentStatus = String(tx?.payment?.status || order.payment?.status || '').toLowerCase();
+  const hasQrLink = Boolean(tx?.payment?.qr?.paymentLinkId || order.payment?.qr?.paymentLinkId);
+
+  if (
+    currentMethod === 'razorpay_qr' &&
+    !['paid', 'partially_paid', 'captured', 'authorized', 'settled'].includes(currentStatus) &&
+    hasQrLink
+  ) {
+    const syncedPayment = await syncRazorpayQrPayment(order);
+    if (['paid', 'partially_paid', 'captured', 'authorized', 'settled'].includes(String(syncedPayment?.status || '').toLowerCase())) {
+      throw new ValidationError('Order is already paid online via QR');
     }
-  );
+  } else if (
+    ['wallet', 'razorpay', 'razorpay_qr'].includes(currentMethod) &&
+    ['paid', 'partially_paid', 'captured', 'authorized', 'settled'].includes(currentStatus)
+  ) {
+    throw new ValidationError('Order is already paid online');
+  }
+
+  // Reset payment method to cash in BOTH FoodOrder and FoodTransaction so cash-in-hand,
+  // cash-limit checks, wallet statements, and trip history all recognize it as a COD cash order.
+  await Promise.all([
+    FoodOrder.updateOne(
+      { _id: order._id },
+      {
+        $set: {
+          'payment.method': 'cash',
+          'payment.status': 'cod_pending',
+          'payment.qr': {},
+        },
+      },
+    ),
+    FoodTransaction.updateOne(
+      { orderId: order._id },
+      {
+        $set: {
+          paymentMethod: 'cash',
+          'payment.method': 'cash',
+          'payment.status': 'cod_pending',
+          'payment.qr': {},
+        },
+      },
+    ),
+  ]);
 
   await foodTransactionService.updateTransactionStatus(
     order._id,
@@ -376,5 +420,13 @@ export async function switchToCash(orderId, deliveryPartnerId) {
     }
   );
 
-  return { success: true };
+  const updatedOrder = await FoodOrder.findById(order._id)
+    .populate('restaurantId', 'restaurantName name phone location addressLine1 area city state profileImage')
+    .populate('userId', 'name phone')
+    .lean();
+
+  return {
+    success: true,
+    order: updatedOrder ? sanitizeOrderForExternal(updatedOrder) : null,
+  };
 }

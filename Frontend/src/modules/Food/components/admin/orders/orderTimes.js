@@ -13,7 +13,16 @@ export function getOrderTimes(order, now = new Date()) {
   const history = Array.isArray(o.statusHistory) ? o.statusHistory : []
   const firstAt = (...s) => d(history.find((h) => s.includes(h.to))?.at)
   const status = String(o.status || o.orderStatus || "").toLowerCase()
-  const cancelled = status.includes("cancel")
+  const payMethod = String(o.payment?.method || o.paymentMethod || o.paymentType || "").toLowerCase()
+  const payStatus = String(o.paymentStatus || o.payment?.status || "").toLowerCase()
+  const isOnlineMethod = payMethod === "razorpay" || payMethod === "online"
+  const isPaidOnline = ["paid", "authorized", "captured", "settled", "refunded"].includes(payStatus)
+  const awaitingOnlinePayment = status === "pending_payment" || status === "awaiting payment"
+  const onlinePaymentFailed =
+    payStatus.includes("failed") ||
+    status.includes("payment failed") ||
+    (status.includes("cancel") && isOnlineMethod && !isPaidOnline)
+  const cancelled = status.includes("cancel") || onlinePaymentFailed
 
   const placed = d(o.createdAt)
   const accepted = d(o.prep?.acceptedAt) || firstAt("confirmed", "preparing")
@@ -29,7 +38,11 @@ export function getOrderTimes(order, now = new Date()) {
 
   // Restaurant
   let restaurant = { text: "-", sub: "", tone: "muted" }
-  if (accepted) {
+  if (onlinePaymentFailed) {
+    restaurant = { text: "Online payment failed", sub: "Order cancelled · not sent to restaurant", tone: "late" }
+  } else if (awaitingOnlinePayment && !accepted) {
+    restaurant = { text: "Awaiting payment", sub: "Not sent to restaurant yet", tone: "muted" }
+  } else if (accepted) {
     const acceptIn = diff(placed, accepted)
     if (ready) {
       const prep = diff(accepted, ready)
@@ -78,7 +91,9 @@ export function getOrderTimes(order, now = new Date()) {
     delivery = { text: "No delivery partner yet", sub: "", tone: "muted" }
   }
 
-  const total = diff(placed, delivered || (cancelled ? d(o.cancelledAt) : null))
+  const total = onlinePaymentFailed || awaitingOnlinePayment
+    ? null
+    : diff(placed, delivered || (cancelled ? d(o.cancelledAt) : null))
   return { restaurant, delivery, totalMin: total }
 }
 

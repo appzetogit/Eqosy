@@ -656,12 +656,25 @@ export const useRestaurantNotifications = () => {
     const backendUrl = resolveSocketOrigin(API_BASE_URL);
     const socketOrigin = backendUrl;
     const socketUrl = socketOrigin;
+    const frontendHostname = typeof window !== 'undefined' ? window.location.hostname : '';
+    const isLocalhost =
+      frontendHostname === 'localhost' ||
+      frontendHostname === '127.0.0.1' ||
+      frontendHostname === '';
+    const isProductionBuild = Boolean(import.meta.env.MODE === 'production' || import.meta.env.PROD);
+    const isProductionDeployment =
+      !isLocalhost &&
+      typeof window !== 'undefined' &&
+      (window.location.protocol === 'https:' ||
+        (frontendHostname.includes('.') &&
+          !frontendHostname.startsWith('192.168.') &&
+          !frontendHostname.startsWith('10.')));
     
     // Validate socket URL format
     try {
       const urlTest = new URL(socketUrl); // This will throw if URL is invalid
-      // Additional validation: ensure it's not localhost in production
-      if ((isProductionBuild || isProductionDeployment) && (urlTest.hostname === 'localhost' || urlTest.hostname === '127.0.0.1')) {
+      // Additional validation: ensure non-local deployments do not target localhost sockets
+      if (!isLocalhost && (isProductionBuild || isProductionDeployment) && (urlTest.hostname === 'localhost' || urlTest.hostname === '127.0.0.1')) {
         debugError('? CRITICAL: Socket URL contains localhost in production!');
         debugError('?? Socket URL:', socketUrl);
         debugError('?? This should have been caught earlier, but blocking anyway');

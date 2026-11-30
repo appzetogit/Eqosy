@@ -2292,6 +2292,10 @@ export async function upsertFeeSettings(body) {
         if (body.platformFee === null) $unset.platformFee = 1;
         else if (body.platformFee !== undefined) $set.platformFee = body.platformFee;
 
+        if (body.groceryFreePlatformFee !== undefined) {
+            $set.groceryFreePlatformFee = Boolean(body.groceryFreePlatformFee);
+        }
+
         if (body.surgeTitle === null) $unset.surgeTitle = 1;
         else if (body.surgeTitle !== undefined) $set.surgeTitle = body.surgeTitle;
 
@@ -2331,6 +2335,7 @@ export async function upsertFeeSettings(body) {
     if (body.deliveryFee !== undefined && body.deliveryFee !== null) payload.deliveryFee = body.deliveryFee;
     if (body.freeDeliveryThreshold !== undefined && body.freeDeliveryThreshold !== null) payload.freeDeliveryThreshold = body.freeDeliveryThreshold;
     if (body.platformFee !== undefined && body.platformFee !== null) payload.platformFee = body.platformFee;
+    if (body.groceryFreePlatformFee !== undefined) payload.groceryFreePlatformFee = Boolean(body.groceryFreePlatformFee);
     if (body.surgeTitle !== undefined && body.surgeTitle !== null) payload.surgeTitle = body.surgeTitle;
     if (body.gstRate !== undefined && body.gstRate !== null) payload.gstRate = body.gstRate;
     if (body.codLimit !== undefined && body.codLimit !== null) payload.codLimit = body.codLimit;
@@ -4238,22 +4243,40 @@ export async function getAllOffers(_query = {}) {
             couponCode: o.couponCode,
             customerGroup: o.customerScope === 'first-time' ? 'new' : 'all',
             discountType: o.discountType,
+            discountValue: Number(o.discountValue || 0),
             discountPercentage,
             originalPrice,
             discountedPrice,
             status: isExpired ? 'inactive' : (o.status || 'active'),
             showInCart: o.showInCart !== false,
+            startDate: o.startDate || null,
             endDate: o.endDate || null,
             // Additional info for admin UI (backward compatible)
             minOrderValue: o.minOrderValue ?? 0,
             maxDiscount: o.maxDiscount ?? null,
             usageLimit: o.usageLimit ?? null,
+            perUserLimit: o.perUserLimit ?? null,
             usedCount: o.usedCount ?? 0,
-            restaurantScope: o.restaurantScope
+            customerScope: o.customerScope || 'all',
+            restaurantScope: o.restaurantScope,
+            restaurantId: o.restaurantId?._id ? String(o.restaurantId._id) : (o.restaurantId ? String(o.restaurantId) : ''),
+            isFirstOrderOnly: Boolean(o.isFirstOrderOnly),
+            createdByRole: o.createdByRole || 'ADMIN'
         };
     });
 
     return { offers };
+}
+
+async function assertOfferRestaurantNotGrocery(restaurantScope, restaurantId) {
+    if (restaurantScope !== 'selected' || !restaurantId) return;
+    const rest = await FoodRestaurant.findById(restaurantId).select('isRestaurant').lean();
+    if (!rest) {
+        throw new ValidationError('Selected restaurant not found');
+    }
+    if (rest.isRestaurant === false) {
+        throw new ValidationError('Admin offers cannot be applied to Grocery stores');
+    }
 }
 
 export async function createAdminOffer(body) {
@@ -4261,6 +4284,7 @@ export async function createAdminOffer(body) {
     if (!formattedCode) {
         throw new ValidationError('Coupon code is required');
     }
+    await assertOfferRestaurantNotGrocery(body.restaurantScope, body.restaurantId);
 
     const existing = await FoodOffer.findOne({ couponCode: formattedCode });
     if (existing) {
@@ -4333,6 +4357,56 @@ export async function createAdminOffer(body) {
         }
     }
 
+    return doc.toObject();
+}
+
+export async function updateAdminOffer(offerId, body) {
+    if (!offerId || !mongoose.Types.ObjectId.isValid(offerId)) {
+        throw new ValidationError('Invalid offer id');
+    }
+    const doc = await FoodOffer.findById(offerId);
+    if (!doc) return null;
+
+    const formattedCode = String(body.couponCode || '').trim().toUpperCase();
+    if (!formattedCode) {
+        throw new ValidationError('Coupon code is required');
+    }
+
+    await assertOfferRestaurantNotGrocery(body.restaurantScope, body.restaurantId);
+
+    if (formattedCode !== doc.couponCode) {
+        const clash = await FoodOffer.findOne({ couponCode: formattedCode, _id: { $ne: doc._id } }).select('_id').lean();
+        if (clash) {
+            throw new ValidationError('Another coupon with this code already exists. Please choose a different code.');
+        }
+        doc.couponCode = formattedCode;
+    }
+
+    doc.discountType = body.discountType;
+    doc.discountValue = body.discountValue;
+    doc.customerScope = body.customerScope || 'all';
+    doc.restaurantScope = body.restaurantScope || 'all';
+    doc.restaurantId = doc.restaurantScope === 'selected' ? body.restaurantId : undefined;
+    doc.minOrderValue = body.minOrderValue ?? 0;
+    doc.maxDiscount = doc.discountType === 'percentage' ? (body.maxDiscount ?? null) : null;
+    doc.usageLimit = body.usageLimit ?? null;
+    doc.perUserLimit = body.perUserLimit ?? null;
+    doc.startDate = body.startDate ?? null;
+    doc.endDate = body.endDate ?? null;
+    if (body.isFirstOrderOnly !== undefined) {
+        doc.isFirstOrderOnly = Boolean(body.isFirstOrderOnly);
+    }
+
+    const now = Date.now();
+    if (doc.endDate && new Date(doc.endDate).getTime() <= now) {
+        doc.status = 'inactive';
+    } else if (body.status && ['active', 'paused', 'inactive'].includes(body.status)) {
+        doc.status = body.status;
+    } else if (doc.status === 'inactive') {
+        doc.status = 'active';
+    }
+
+    await doc.save();
     return doc.toObject();
 }
 

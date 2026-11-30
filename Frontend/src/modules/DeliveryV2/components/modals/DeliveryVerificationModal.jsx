@@ -315,7 +315,7 @@ const OtpModal = ({ order, contact, onVerified, onClose, onReturnStatusChange, o
 };
 
 
-const PaymentModal = ({ order, contact, otpString, onNext, onClose }) => {
+const PaymentModal = ({ order, contact, otpString, onNext, onClose, onOrderUpdated }) => {
   const [showQrModal, setShowQrModal] = useState(false);
   const [collectQrLink, setCollectQrLink] = useState(null);
   const [collectQrImage, setCollectQrImage] = useState(null);
@@ -407,13 +407,19 @@ const PaymentModal = ({ order, contact, otpString, onNext, onClose }) => {
   const handleTakeCash = async () => {
     setIsSwitchingToCash(true);
     try {
-      await deliveryAPI.switchToCash(orderId);
+      const res = await deliveryAPI.switchToCash(orderId);
       setIsCashAccepted(true);
       setPaymentStatus('idle');
       setShowQrModal(false);
+      const updatedOrder = res?.data?.data?.order || res?.data?.order;
+      if (updatedOrder) onOrderUpdated?.(updatedOrder);
       toast.success("Switched to Cash Collection");
     } catch (err) {
-      toast.error("Failed to switch to cash");
+      const msg = err?.response?.data?.message || "Failed to switch to cash";
+      toast.error(msg);
+      if (String(msg).toLowerCase().includes('already paid')) {
+        await checkPaymentSync();
+      }
     } finally {
       setIsSwitchingToCash(false);
     }
@@ -797,7 +803,7 @@ const HandoverPhotoModal = ({ order, contact, verifiedOtp, onComplete, onClose }
   );
 };
 
-export const DeliveryVerificationModal = ({ order, contact, onComplete, onClose, onReturnStatusChange, onReturned }) => {
+export const DeliveryVerificationModal = ({ order, contact, onComplete, onClose, onReturnStatusChange, onReturned, onOrderUpdated }) => {
   const alreadyVerified = !!order?.deliveryVerification?.dropOtp?.verified;
   const paymentMethod = (
     order?.paymentMethod ||
@@ -850,6 +856,7 @@ export const DeliveryVerificationModal = ({ order, contact, onComplete, onClose,
           otpString={verifiedOtp}
           onNext={handlePaymentNext}
           onClose={onClose || (() => { })}
+          onOrderUpdated={onOrderUpdated}
         />
       )}
       {step === 'photo' && (

@@ -1262,6 +1262,21 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
     if (String(syncedPayment?.status || '').toLowerCase() !== 'paid') {
       throw new ValidationError('QR payment not verified yet');
     }
+    order.payment = {
+      ...(order.payment?.toObject?.() || order.payment || {}),
+      method: 'razorpay_qr',
+      status: 'paid',
+    };
+    order.markModified('payment');
+  } else if (payMethod === 'cash') {
+    // Keep FoodOrder synced to cash/paid (e.g. if switched from QR to cash) so cash-in-hand & cash limit checks count it.
+    order.payment = {
+      ...(order.payment?.toObject?.() || order.payment || {}),
+      method: 'cash',
+      status: 'paid',
+      qr: {},
+    };
+    order.markModified('payment');
   }
 
   order.orderStatus = 'delivered';
@@ -1296,6 +1311,7 @@ export async function completeDelivery(orderId, deliveryPartnerId, body = {}) {
 
   await foodTransactionService.updateTransactionStatus(order._id, ledgerKind, {
     status: 'captured',
+    ...(payMethod === 'cash' || payMethod === 'razorpay_qr' ? { paymentStatus: 'paid' } : {}),
     recordedByRole: 'DELIVERY_PARTNER',
     recordedById: deliveryPartnerId,
     note: `Delivery completed. Prev status: ${prevPayStatus}`,

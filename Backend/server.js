@@ -30,6 +30,7 @@ let cancellationSweepInterval = null;
 let fulfilmentSweepInterval = null;
 let codVerificationSweepInterval = null;
 let selfieCleanupInterval = null;
+let abandonedOnlineOrdersInterval = null;
 
 const gracefulShutdown = async (signal) => {
     logger.info(`${signal} received, starting graceful shutdown`);
@@ -52,6 +53,7 @@ const gracefulShutdown = async (signal) => {
             if (fulfilmentSweepInterval) clearInterval(fulfilmentSweepInterval);
             if (codVerificationSweepInterval) clearInterval(codVerificationSweepInterval);
             if (selfieCleanupInterval) clearInterval(selfieCleanupInterval);
+            if (abandonedOnlineOrdersInterval) clearInterval(abandonedOnlineOrdersInterval);
             logger.info('Graceful shutdown complete');
             process.exit(0);
         } catch (err) {
@@ -93,8 +95,9 @@ const startServer = async () => {
 
         // 5a. Watchdog: Recover stuck orders from previous run
         try {
-            const { recoverStuckOrders } = await import('./src/modules/food/orders/services/order.service.js');
+            const { recoverStuckOrders, expireAbandonedOnlineOrders } = await import('./src/modules/food/orders/services/order.service.js');
             await recoverStuckOrders();
+            await expireAbandonedOnlineOrders();
             const { syncUnassignedRestaurantZones } = await import('./src/modules/food/restaurant/services/restaurant.service.js');
             await syncUnassignedRestaurantZones();
         } catch (err) {
@@ -212,6 +215,17 @@ const startServer = async () => {
             }
         };
         performanceSweepInterval = setInterval(runPerformanceSweep, 60 * 1000);
+
+        // Expire abandoned online payments (>5m unpaid) and normalize historical unpaid cancelled online orders.
+        const runAbandonedOnlineOrdersSweep = async () => {
+            try {
+                const { expireAbandonedOnlineOrders } = await import('./src/modules/food/orders/services/order.service.js');
+                await expireAbandonedOnlineOrders();
+            } catch (err) {
+                logger.error(`Abandoned online orders sweep error: ${err.message}`);
+            }
+        };
+        abandonedOnlineOrdersInterval = setInterval(runAbandonedOnlineOrdersSweep, 60 * 1000);
 
         // Food Rescue windows, penalty-payment reconciliation and settlement retries run on the server clock,
         // so they keep working when the rider or customer app is closed.

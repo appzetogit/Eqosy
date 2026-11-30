@@ -2,6 +2,10 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { FoodOrder } from '../../../modules/food/orders/models/order.model.js';
 import * as foodTransactionService from '../../../modules/food/orders/services/foodTransaction.service.js';
+import {
+    markOnlinePaymentFailedOrder,
+    recoverCapturedRazorpayOrder
+} from '../../../modules/food/orders/services/order.service.js';
 import { config } from '../../../config/env.js';
 import { logger } from '../../../utils/logger.js';
 
@@ -39,36 +43,45 @@ export const handleRazorpayWebhook = async (req, res) => {
             const rzOrderId = paymentObj.order_id;
             const rzPaymentId = paymentObj.id;
 
-            // Atomic update to mark as paid if not already
-            const order = await FoodOrder.findOneAndUpdate(
-                { 
-                    "payment.razorpay.orderId": rzOrderId, 
-                    "payment.status": { $ne: 'paid' } 
-                },
-                { 
-                    $set: { 
-                        "payment.status": 'paid', 
-                        "payment.razorpay.paymentId": rzPaymentId 
-                    } 
-                },
-                { new: true }
-            );
+            const existingOrder = await FoodOrder.findOne({
+                "payment.razorpay.orderId": rzOrderId,
+                "payment.status": { $ne: 'paid' }
+            });
 
-            if (order) {
-                // ✅ UPDATED: Wrapped in try-catch to prevent secondary failures from breaking the webhook response
-                try {
-                    await foodTransactionService.updateTransactionStatus(order._id, 'captured', {
-                        status: 'captured',
-                        razorpayPaymentId: rzPaymentId,
-                        note: 'Payment status synced via Webhook (payment.captured)'
-                    });
-                } catch (ledgerErr) {
-                    logger.error(`Webhook Ledger Error (Order ${order.orderId}): ${ledgerErr.message}`);
-                }
-                logger.info(`Webhook [payment.captured]: Synced Order ${order.orderId} (Status=paid)`);
+            if (existingOrder) {
+                await recoverCapturedRazorpayOrder(existingOrder, paymentObj, {
+                    byRole: 'SYSTEM',
+                    note: 'Payment status synced via Webhook (payment.captured)'
+                });
+                logger.info(`Webhook [payment.captured]: Synced Order ${existingOrder.order_id || existingOrder._id} (Status=paid)`);
             } else {
-                // ✅ ADDED: Log warn if order not found but payment was captured
                 logger.warn(`Webhook [payment.captured]: Order not found or already paid for RZ-Order: ${rzOrderId}`);
+            }
+        }
+
+        // --- 🔴 Handle Payment Failed ---
+        if (event === 'payment.failed') {
+            const paymentObj = payload?.payment?.entity || {};
+            const rzOrderId = paymentObj.order_id;
+            const failReason =
+                paymentObj.error_description ||
+                paymentObj.error_reason ||
+                paymentObj.error_code ||
+                'Online payment failed';
+
+            if (rzOrderId) {
+                const order = await FoodOrder.findOne({ "payment.razorpay.orderId": rzOrderId });
+                if (order) {
+                    const result = await markOnlinePaymentFailedOrder(order, {
+                        byRole: 'SYSTEM',
+                        reason: failReason,
+                        code: paymentObj.error_code || '',
+                        verifyGateway: true
+                    });
+                    logger.info(`Webhook [payment.failed]: Order ${order.order_id || order._id} updated=${result.updated}`);
+                } else {
+                    logger.warn(`Webhook [payment.failed]: Order not found for RZ-Order: ${rzOrderId}`);
+                }
             }
         }
 

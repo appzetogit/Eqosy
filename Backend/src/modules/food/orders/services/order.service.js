@@ -24,7 +24,8 @@ import {
   createRazorpayCheckoutOrder,
   verifyPaymentSignature,
   isRazorpayConfigured,
-  initiateRazorpayRefund
+  initiateRazorpayRefund,
+  fetchRazorpayOrderPayments
 } from '../helpers/razorpay.helper.js';
 import { getIO, rooms } from '../../../../config/socket.js';
 import { addOrderJob } from '../../../../queues/producers/order.producer.js';
@@ -226,6 +227,9 @@ export async function createOrder(userId, dto) {
       tax: Number(pricingResult.pricing.tax ?? 0) || 0,
       gstRate: Number(pricingResult.pricing.gstRate ?? 0) || 0,
       gstBreakdown: pricingResult.pricing.gstBreakdown || null,
+      isGrocery: Boolean(pricingResult.pricing.isGrocery),
+      userDeliveryFee: Number(pricingResult.pricing.userDeliveryFee ?? pricingResult.pricing.deliveryFee ?? 0) || 0,
+      userTax: Number(pricingResult.pricing.userTax ?? pricingResult.pricing.tax ?? 0) || 0,
       packagingFee: Number(pricingResult.pricing.packagingFee ?? 0) || 0,
       deliveryFee: Number(pricingResult.pricing.deliveryFee ?? 0) || 0,
       distanceKm: Math.round(Number(pricingResult.pricing.distanceKm ?? pricingResult.pricing.deliveryFeeBreakdown?.distanceKm ?? 0) * 100) / 100,
@@ -562,9 +566,12 @@ export async function createOrder(userId, dto) {
         },
       });
 
+      // Online orders wait for Razorpay verification / webhook before dispatching.
       // Restaurant gets new-order request only if NOT a future scheduled order (> 20 mins away).
       // Cash orders go to a delivery partner for phone confirmation first (restaurant is notified after that).
-      if (isCodConfirmNow) {
+      if (isAwaitingOnlinePayment) {
+        logger.info(`[Online Payment Pending] Order #${order.order_id || order._id} awaiting payment confirmation before restaurant dispatch.`);
+      } else if (isCodConfirmNow) {
         void codVerificationService.startCodVerification(order._id).catch((err) =>
           logger.error(`COD verification start failed for order ${order._id}: ${err.message}`),
         );
@@ -602,8 +609,10 @@ export async function createOrder(userId, dto) {
       logger.warn(`Notifications failed for order ${order._id}: ${err.message}`);
     }
 
-    // Handle Coupon usage
-    const couponCode = dto.pricing?.couponCode ? String(dto.pricing.couponCode).trim().toUpperCase() : "";
+    // Handle Coupon usage (only record when the coupon actually applied to the order)
+    const couponCode = normalizedPricing.appliedCoupon?.code
+      ? String(normalizedPricing.appliedCoupon.code).trim().toUpperCase()
+      : "";
     if (couponCode) {
       try {
         const offer = await FoodOffer.findOne({ couponCode }).lean();
@@ -644,6 +653,12 @@ export async function verifyPayment(userId, dto) {
   if (!order) throw new NotFoundError("Order not found");
   if (order.payment.status === "paid")
     return { order: normalizeOrderForClient(order), payment: order.payment };
+  if (order.payment.status === "refunded") {
+    throw new ValidationError("Order payment has already been refunded");
+  }
+  if (["cancelled_by_restaurant", "cancelled_by_admin"].includes(order.orderStatus)) {
+    throw new ValidationError("Order was already cancelled");
+  }
 
   const valid = verifyPaymentSignature(
     dto.razorpayOrderId,
@@ -658,6 +673,12 @@ export async function verifyPayment(userId, dto) {
 
   const from = order.orderStatus;
   order.orderStatus = "created";
+  if (from === "cancelled_by_user" || from === "pending_payment") {
+    order.cancelledAt = null;
+    order.cancelledBy = "";
+    order.cancellationReason = "";
+    order.cancellationComment = "";
+  }
 
   pushStatusHistory(order, {
     byRole: "USER",
@@ -707,13 +728,284 @@ export async function verifyPayment(userId, dto) {
       orderMongoId: order._id.toString(),
       orderId: order.order_id || order._id.toString(),
       orderStatus: order.orderStatus,
+      paymentMethod: order.payment?.method || "razorpay",
+      paymentStatus: "paid",
       title: "Payment Successful!",
       message: `We have received your payment for Order #${order._id.toString()}.`,
     },
   );
 
+  try {
+    const io = getIO();
+    if (io) {
+      io.to("admin_room").emit("order_status_update", {
+        orderMongoId: order._id.toString(),
+        orderId: order.order_id || order._id.toString(),
+        orderStatus: order.orderStatus,
+        status: order.orderStatus,
+        paymentMethod: order.payment?.method || "razorpay",
+        paymentStatus: "paid",
+      });
+    }
+  } catch (err) {
+    logger.warn(`verifyPayment admin socket emit failed: ${err?.message || err}`);
+  }
 
   return { order: normalizeOrderForClient(order), payment: order.payment };
+}
+
+const ABANDONED_ONLINE_PAYMENT_MS = 5 * 60 * 1000;
+let abandonedPaymentSweepRunning = false;
+
+async function findRazorpayPaidAttempt(order) {
+  const rzOrderId = order?.payment?.razorpay?.orderId;
+  if (!rzOrderId || !isRazorpayConfigured()) return null;
+  try {
+    const paymentsResp = await fetchRazorpayOrderPayments(rzOrderId);
+    const items = Array.isArray(paymentsResp?.items) ? paymentsResp.items : [];
+    return items.find((p) => ["captured", "authorized"].includes(String(p?.status || "").toLowerCase())) || null;
+  } catch (err) {
+    logger.warn(`Razorpay payment lookup failed for order ${order?._id}: ${err?.message || err}`);
+    return null;
+  }
+}
+
+export async function recoverCapturedRazorpayOrder(order, paymentObj = {}, { byRole = "SYSTEM", note = "Payment synced from Razorpay" } = {}) {
+  if (!order) return null;
+  const rzPaymentId = paymentObj?.id || paymentObj?.razorpayPaymentId || order.payment?.razorpay?.paymentId || "";
+  const from = order.orderStatus;
+
+  order.payment.status = "paid";
+  if (rzPaymentId) order.payment.razorpay.paymentId = rzPaymentId;
+
+  const shouldActivate = from === "pending_payment" || (from === "cancelled_by_user" && order.payment?.status !== "refunded");
+  if (shouldActivate) {
+    order.orderStatus = "created";
+    order.cancelledAt = null;
+    order.cancelledBy = "";
+    order.cancellationReason = "";
+    order.cancellationComment = "";
+    pushStatusHistory(order, {
+      byRole,
+      from,
+      to: "created",
+      note,
+    });
+  }
+
+  await order.save();
+
+  try {
+    await foodTransactionService.updateTransactionStatus(order._id, "captured", {
+      status: "captured",
+      ...(rzPaymentId ? { razorpayPaymentId: rzPaymentId } : {}),
+      note,
+      recordedByRole: byRole,
+    });
+  } catch (err) {
+    logger.warn(`recoverCapturedRazorpayOrder ledger sync failed: ${err?.message || err}`);
+  }
+
+  void cancellationService.markPenaltiesPaidForOrder(order._id, "online");
+
+  if (shouldActivate && !isScheduledOrderOnHold(order)) {
+    if (!order.scheduledDispatched) {
+      order.scheduledDispatched = true;
+      await order.save();
+    }
+    await notifyRestaurantNewOrder(order);
+  }
+
+  try {
+    const io = getIO();
+    if (io) {
+      const displayId = order.order_id || order._id.toString();
+      const payload = {
+        orderMongoId: order._id.toString(),
+        orderId: displayId,
+        displayId,
+        orderStatus: order.orderStatus,
+        status: order.orderStatus,
+        paymentMethod: order.payment?.method || "razorpay",
+        paymentStatus: "paid",
+      };
+      if (order.userId) io.to(rooms.user(order.userId)).emit("order_status_update", payload);
+      io.to("admin_room").emit("order_status_update", payload);
+    }
+  } catch (err) {
+    logger.warn(`recoverCapturedRazorpayOrder socket emit failed: ${err?.message || err}`);
+  }
+
+  return order;
+}
+
+export async function markOnlinePaymentFailedOrder(
+  orderDoc,
+  { byRole = "USER", byId = null, reason = "", code = "", verifyGateway = false } = {},
+) {
+  if (!orderDoc) return { order: null, updated: false };
+  const order = typeof orderDoc.save === "function" ? orderDoc : await FoodOrder.findById(orderDoc._id || orderDoc);
+  if (!order) return { order: null, updated: false };
+
+  const payMethod = String(order.payment?.method || "").toLowerCase();
+  const payStatus = String(order.payment?.status || "").toLowerCase();
+  if (payMethod !== "razorpay") {
+    return { order: normalizeOrderForClient(order), updated: false };
+  }
+  if (payStatus === "paid" || payStatus === "refunded") {
+    return { order: normalizeOrderForClient(order), updated: false, alreadyPaid: true };
+  }
+
+  const allowedStatuses = ["pending_payment", "created", "placed", "pending", "cancelled_by_user"];
+  if (!allowedStatuses.includes(order.orderStatus)) {
+    return { order: normalizeOrderForClient(order), updated: false };
+  }
+  if (payStatus === "failed" && order.orderStatus === "cancelled_by_user") {
+    return { order: normalizeOrderForClient(order), updated: false, alreadyFailed: true };
+  }
+
+  if (verifyGateway) {
+    const paidAttempt = await findRazorpayPaidAttempt(order);
+    if (paidAttempt) {
+      const recovered = await recoverCapturedRazorpayOrder(order, paidAttempt, {
+        byRole: "SYSTEM",
+        note: "Payment recovered from Razorpay gateway",
+      });
+      return { order: normalizeOrderForClient(recovered), updated: true, recoveredAsPaid: true };
+    }
+  }
+
+  const cleanReason = String(reason || "").trim() || "Online payment failed or cancelled by customer";
+  const noteText = code ? `${cleanReason} (${code})` : cleanReason;
+  const from = order.orderStatus;
+
+  order.payment.status = "failed";
+  if (order.orderStatus !== "cancelled_by_user") {
+    order.orderStatus = "cancelled_by_user";
+  }
+  order.cancelledAt = order.cancelledAt || new Date();
+  order.cancelledBy = order.cancelledBy || (byRole === "SYSTEM" ? "SYSTEM" : "USER");
+  order.cancellationReason = order.cancellationReason || cleanReason;
+
+  pushStatusHistory(order, {
+    byRole,
+    byId: byId || undefined,
+    from,
+    to: order.orderStatus,
+    note: noteText,
+  });
+
+  await order.save();
+  void releasePenaltiesForCancelledOrder(order._id);
+
+  try {
+    await foodTransactionService.updateTransactionStatus(order._id, "payment_failed", {
+      status: "failed",
+      note: noteText,
+      recordedByRole: byRole,
+      ...(byId ? { recordedById: byId } : {}),
+    });
+  } catch (err) {
+    logger.warn(`markOnlinePaymentFailedOrder transaction sync failed: ${err?.message || err}`);
+  }
+
+  try {
+    const io = getIO();
+    if (io) {
+      const displayId = order.order_id || order._id.toString();
+      const payload = {
+        orderMongoId: order._id.toString(),
+        orderId: displayId,
+        displayId,
+        orderStatus: order.orderStatus,
+        status: order.orderStatus,
+        paymentMethod: order.payment?.method || "razorpay",
+        paymentStatus: "failed",
+        cancelledBy: String(order.cancelledBy || byRole || "USER").toLowerCase(),
+        cancellationReason: order.cancellationReason || cleanReason,
+        message: `Online payment failed for Order #${displayId}.`,
+      };
+      if (order.userId) {
+        io.to(rooms.user(order.userId)).emit("order_payment_failed", payload);
+        io.to(rooms.user(order.userId)).emit("order_status_update", payload);
+      }
+      io.to("admin_room").emit("order_payment_failed", payload);
+      io.to("admin_room").emit("order_status_update", payload);
+    }
+  } catch (err) {
+    logger.warn(`markOnlinePaymentFailedOrder socket emit failed: ${err?.message || err}`);
+  }
+
+  return { order: normalizeOrderForClient(order), updated: true };
+}
+
+export async function failOrderPayment(userId, dto) {
+  const userObjId = new mongoose.Types.ObjectId(userId);
+  const identity = dto.orderId ? buildOrderIdentityFilter(dto.orderId) : null;
+  const filter = identity
+    ? { ...identity, userId: userObjId }
+    : { "payment.razorpay.orderId": String(dto.razorpayOrderId).trim(), userId: userObjId };
+
+  const order = await FoodOrder.findOne(filter);
+  if (!order) throw new NotFoundError("Order not found");
+
+  return markOnlinePaymentFailedOrder(order, {
+    byRole: "USER",
+    byId: userObjId,
+    reason: dto.reason,
+    code: dto.code,
+    verifyGateway: true,
+  });
+}
+
+export async function expireAbandonedOnlineOrders() {
+  if (abandonedPaymentSweepRunning) return 0;
+  abandonedPaymentSweepRunning = true;
+  try {
+    const cutoff = new Date(Date.now() - ABANDONED_ONLINE_PAYMENT_MS);
+    const recentGatewayCutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const staleOrders = await FoodOrder.find({
+      "payment.method": "razorpay",
+      $or: [
+        {
+          orderStatus: "pending_payment",
+          "payment.status": { $in: ["created", "failed"] },
+          createdAt: { $lte: cutoff },
+        },
+        {
+          orderStatus: "cancelled_by_user",
+          "payment.status": "created",
+        },
+      ],
+    }).limit(50);
+
+    if (!staleOrders.length) return 0;
+
+    let processed = 0;
+    for (const order of staleOrders) {
+      try {
+        const isRecent = order.createdAt && new Date(order.createdAt).getTime() >= recentGatewayCutoff;
+        const result = await markOnlinePaymentFailedOrder(order, {
+          byRole: "SYSTEM",
+          reason: "Online payment not completed",
+          verifyGateway: Boolean(isRecent && order.orderStatus === "pending_payment"),
+        });
+        if (result?.updated) processed += 1;
+      } catch (orderErr) {
+        logger.warn(`expireAbandonedOnlineOrders error for ${order._id}: ${orderErr?.message || orderErr}`);
+      }
+    }
+
+    if (processed > 0) {
+      logger.info(`[Online Payment Watchdog] Marked ${processed} abandoned/unpaid online order(s) as failed.`);
+    }
+    return processed;
+  } catch (err) {
+    logger.error(`expireAbandonedOnlineOrders error: ${err?.message || err}`);
+    return 0;
+  } finally {
+    abandonedPaymentSweepRunning = false;
+  }
 }
 
 // ----- Auto-assign -----
@@ -974,6 +1266,7 @@ export async function resyncState(userId, role) {
       userId: new mongoose.Types.ObjectId(userId),
       orderStatus: {
         $nin: [
+          "pending_payment",
           "delivered",
           "returned_to_restaurant",
           "cancelled_by_user",
@@ -1075,6 +1368,15 @@ export async function cancelOrder(orderId, userId, payload = {}) {
 
   const paymentMethod = String(order.payment?.method || "cash").toLowerCase();
   const paymentStatus = String(order.payment?.status || "cod_pending").toLowerCase();
+  const isUnpaidOnlineBeforeCancel =
+    paymentMethod === "razorpay" &&
+    !["paid", "refunded", "authorized", "captured", "settled"].includes(paymentStatus);
+  if (isUnpaidOnlineBeforeCancel) {
+    order.payment.status = "failed";
+    if (!order.cancellationReason) {
+      order.cancellationReason = "Online payment not completed";
+    }
+  }
   const hasRefundProcessed =
     String(order.payment?.refund?.status || "none").toLowerCase() === "processed";
 
@@ -1219,11 +1521,24 @@ export async function cancelOrder(orderId, userId, payload = {}) {
         displayId: order.order_id || order._id.toString(),
         orderStatus: order.orderStatus,
         status: order.orderStatus,
+        paymentMethod: finalPaymentMethod,
+        paymentStatus: finalPaymentStatus,
         cancelledBy: "user",
-        message: `User cancelled order #${order.order_id || order._id}.${refundDetail}`
+        cancellationReason: order.cancellationReason || "",
+        message:
+          finalPaymentMethod === "razorpay" && finalPaymentStatus === "failed"
+            ? `Online payment failed / cancelled for order #${order.order_id || order._id}.`
+            : `User cancelled order #${order.order_id || order._id}.${refundDetail}`
       };
       io.to(rooms.user(userId)).emit("order_status_update", payload);
       io.to(rooms.user(userId)).emit("order_cancelled", payload);
+
+      if (finalPaymentMethod === "razorpay" && finalPaymentStatus === "failed") {
+        io.to("admin_room").emit("order_payment_failed", payload);
+      } else {
+        io.to("admin_room").emit("order_cancelled", payload);
+      }
+      io.to("admin_room").emit("order_status_update", payload);
 
       if (wasExposedToRestaurant && order.restaurantId) {
         io.to(rooms.restaurant(order.restaurantId)).emit("order_status_update", payload);
@@ -2123,7 +2438,8 @@ export async function listOrdersAdmin(query = {}, adminContext = null) {
     if (mongoose.isValidObjectId(searchTerm)) {
       searchConditions.push({ _id: new mongoose.Types.ObjectId(searchTerm) });
     }
-    filter.$or = searchConditions;
+    filter.$and = filter.$and || [];
+    filter.$and.push({ $or: searchConditions });
   }
 
   if (rawStatus && rawStatus !== "all") {
@@ -2163,7 +2479,8 @@ export async function listOrdersAdmin(query = {}, adminContext = null) {
         filter.orderStatus = "cancelled_by_restaurant";
         break;
       case "payment-failed":
-        filter.$or = [{ "payment.status": "failed" }, { orderStatus: "pending_payment" }];
+        filter.$and = filter.$and || [];
+        filter.$and.push({ $or: [{ "payment.status": "failed" }, { orderStatus: "pending_payment" }] });
         break;
       case "refunded":
         filter["payment.status"] = "refunded";

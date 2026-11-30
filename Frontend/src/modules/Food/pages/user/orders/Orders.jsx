@@ -8,6 +8,7 @@ import { toast } from "sonner"
 import { getCompanyNameAsync } from "@food/utils/businessSettings"
 import { determineIsVeg } from "@food/utils/menuItems"
 import { getOrderDisplayDistance } from "@food/utils/common"
+import { getCustomerBillFees } from "@food/utils/groceryPricingDisplay"
 const debugLog = (...args) => { }
 const debugWarn = (...args) => { }
 const debugError = (...args) => { }
@@ -318,11 +319,16 @@ export default function Orders() {
               })),
               total: order.pricing?.total || order.total || 0,
               subtotal: order.pricing?.subtotal || 0,
-              deliveryFee: order.pricing?.deliveryFee || 0,
+              ...(() => {
+                const fees = getCustomerBillFees(order.pricing, order.restaurantId?.isRestaurant === false)
+                return {
+                  deliveryFee: fees.deliveryFee,
+                  tax: fees.tax,
+                }
+              })(),
               platformFee: order.pricing?.platformFee || order.platformFee || 0,
               surgeAmount: order.pricing?.surgeAmount || 0,
               surgeTitle: order.surgeTitle || order.pricing?.surgeTitle || "Surge Charge",
-              tax: order.pricing?.tax || 0,
               pricing: order.pricing || {}, // Keep full pricing object for discounts, coupons
               payment: order.payment || {},
               paymentMethod: order.payment?.method || order.paymentMethod,

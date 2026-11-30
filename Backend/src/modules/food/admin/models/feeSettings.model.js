@@ -88,6 +88,7 @@ const feeSettingsSchema = new mongoose.Schema(
         },
         freeDeliveryThreshold: { type: Number, min: 0 },
         platformFee: { type: Number, min: 0 },
+        groceryFreePlatformFee: { type: Boolean, default: false },
         surgeTitle: { type: String, default: 'Surge Charge', trim: true },
         additionalCharges: { type: [additionalChargeSchema], default: [] },
         gstRate: { type: Number, min: 0, max: 100 },

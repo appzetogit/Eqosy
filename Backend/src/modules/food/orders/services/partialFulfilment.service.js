@@ -320,6 +320,8 @@ export async function recomputePricing(order, newItems) {
     const additionalChargesGst = Math.round(num(configured.chargesTotal) * (chargeRate / 100));
     const tax = itemGst + num(gb.platform) + num(gb.delivery) + additionalChargesGst + num(gb.surge);
     const gstBreakdown = { ...gb, item: itemGst, additionalCharges: additionalChargesGst };
+    const userDeliveryFee = isGrocery ? r2(num(p.deliveryFee) + num(gb.delivery)) : num(p.deliveryFee);
+    const userTax = isGrocery ? Math.max(0, r2(tax - num(gb.delivery))) : tax;
 
     // Store commission: same frozen rule, new item total.
     let restaurantCommission;
@@ -351,7 +353,7 @@ export async function recomputePricing(order, newItems) {
 
     return {
         pricing: {
-            subtotal, tax, gstBreakdown, additionalCharges, additionalChargesTotal, restaurantCommission, discount, total,
+            subtotal, tax, gstBreakdown, isGrocery, userDeliveryFee, userTax, additionalCharges, additionalChargesTotal, restaurantCommission, discount, total,
             deliveryPartnerIncentiveEligible: incentiveEligible,
             deliveryPartnerIncentiveAmount: incentiveAmount,
         },
@@ -1052,6 +1054,9 @@ async function applyProposal(orderId, proposal, ctx) {
     const c = proposal.calc;
     order.set('pricing.subtotal', c.pricing.subtotal);
     order.set('pricing.tax', c.pricing.tax);
+    order.set('pricing.userTax', c.pricing.userTax);
+    order.set('pricing.userDeliveryFee', c.pricing.userDeliveryFee);
+    order.set('pricing.isGrocery', c.pricing.isGrocery);
     order.set('pricing.gstBreakdown', c.pricing.gstBreakdown);
     order.set('pricing.additionalCharges', c.pricing.additionalCharges);
     order.set('pricing.additionalChargesTotal', c.pricing.additionalChargesTotal);
