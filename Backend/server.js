@@ -95,7 +95,6 @@ const startServer = async () => {
 
         // 5a. Watchdog: Recover stuck orders from previous run
         try {
-            const { recoverStuckOrders } = await import('./src/modules/food/orders/services/order.service.js');
             const { recoverStuckOrders, expireAbandonedOnlineOrders } = await import('./src/modules/food/orders/services/order.service.js');
             await recoverStuckOrders();
             await expireAbandonedOnlineOrders();
