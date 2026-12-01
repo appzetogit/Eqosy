@@ -571,8 +571,12 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
               {order.deliveryCharge !== undefined && (() => {
                 const gb = order.pricing?.gstBreakdown || {}
                 const isGroceryOrder = Boolean(order.pricing?.isGrocery || gb.rates || order.restaurantId?.isRestaurant === false)
-                const deliveryGst = Number(gb.delivery || 0)
-                const customerShownDelivery = Number(order.pricing?.userDeliveryFee ?? (isGroceryOrder ? order.deliveryCharge + deliveryGst : order.deliveryCharge))
+                const totalGst = Number(order.vatTax ?? order.pricing?.tax ?? 0)
+                const customerShownDelivery = isGroceryOrder
+                  ? (Number(order.pricing?.userTax ?? 0) === 0 && order.pricing?.userDeliveryFee != null
+                    ? Number(order.pricing.userDeliveryFee)
+                    : Number(order.deliveryCharge || 0) + totalGst)
+                  : Number(order.deliveryCharge || 0)
                 return (
                   <div className="space-y-0.5">
                     <div className="flex justify-between text-sm">
@@ -581,9 +585,9 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
                         {order.deliveryCharge > 0 ? `₹${order.deliveryCharge.toFixed(2)}` : <span className="text-emerald-600">Free delivery</span>}
                       </span>
                     </div>
-                    {isGroceryOrder && deliveryGst > 0 && (
+                    {isGroceryOrder && totalGst > 0 && (
                       <div className="text-[11px] text-blue-700 text-right">
-                        Grocery customer sees ₹{customerShownDelivery.toFixed(2)} (incl. ₹{deliveryGst.toFixed(2)} background delivery GST)
+                        Grocery customer sees ₹{customerShownDelivery.toFixed(2)} (incl. ₹{totalGst.toFixed(2)} background GST merged into delivery)
                       </div>
                     )}
                   </div>
@@ -597,6 +601,24 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
                     : <span className="text-slate-400">₹0.00</span>}
                 </span>
               </div>
+              {Number(order.pricing?.surgeAmount || order.surgeAmount || 0) > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-slate-600">{order.pricing?.surgeTitle || order.surgeTitle || "Surge Charge"}</span>
+                  <span className="font-medium text-slate-900">
+                    ₹{Number(order.pricing?.surgeAmount || order.surgeAmount || 0).toFixed(2)}
+                  </span>
+                </div>
+              )}
+              {(Array.isArray(order.pricing?.additionalCharges) ? order.pricing.additionalCharges : [])
+                .filter((charge) => Number(charge?.chargedAmount || 0) > 0)
+                .map((charge) => (
+                  <div key={charge.chargeId || charge.name} className="flex justify-between text-sm">
+                    <span className="text-slate-600">{charge.name || "Additional Charge"}</span>
+                    <span className="font-medium text-slate-900">
+                      ₹{Number(charge.chargedAmount || 0).toFixed(2)}
+                    </span>
+                  </div>
+                ))}
               {order.deliveryPartnerTip !== undefined && order.deliveryPartnerTip > 0 && (
                 <div className="flex justify-between text-sm">
                   <span className="text-slate-600">Delivery Partner Tip</span>
@@ -614,9 +636,9 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order, onPrintOr
                       <span className="text-slate-600">Tax (GST){isGroceryOrder ? " (Admin Total)" : ""}</span>
                       <span className="font-medium text-slate-900">₹{order.vatTax.toFixed(2)}</span>
                     </div>
-                    {isGroceryOrder && deliveryGst > 0 && (
+                    {isGroceryOrder && (deliveryGst > 0 || serviceGst > 0) && (
                       <div className="text-[11px] text-slate-500 text-right">
-                        Delivery GST (BG 5%): ₹{deliveryGst.toFixed(2)} · Other GST (18%): ₹{serviceGst.toFixed(2)}
+                        Delivery GST (BG 5%): ₹{deliveryGst.toFixed(2)} · Other Charges GST (18%): ₹{serviceGst.toFixed(2)}
                       </div>
                     )}
                   </div>

@@ -542,9 +542,12 @@ export default function UserOrderDetails() {
                 </span>
               </div>
             </div>
-            {(!customerFees.isGrocery || customerFees.tax > 0) && (
-              <div className="flex justify-between">
-                <span className="text-gray-500 dark:text-gray-400">GST (govt. taxes)</span>
+            {!customerFees.isGrocery && customerFees.tax > 0 && (
+              <div className="flex justify-between items-start py-0.5">
+                <div className="flex flex-col">
+                  <span className="text-gray-500 dark:text-gray-400">GST (govt. taxes)</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 font-medium">goes to government</span>
+                </div>
                 <span className="text-gray-800 dark:text-gray-200">
                   ₹{customerFees.tax.toFixed(2)}
                 </span>

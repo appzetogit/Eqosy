@@ -111,6 +111,8 @@ const saveStoredRealtimeNotifs = (items = []) => {
 
 export const dispatchAdminNotificationsUpdated = () => {
   if (typeof window === "undefined") return;
+  sharedSourcesAt = 0;
+  sharedSourcesPromise = null;
   window.dispatchEvent(new Event(UPDATE_EVENT));
 };
 
@@ -288,6 +290,35 @@ const mapFoodApprovals = (response) => {
       timeLabel: toDateLabel(item?.requestedAt || item?.createdAt || item?.updatedAt),
       metaLabel: joinMeta(item?.restaurantName, item?.itemName, item?.category || item?.type),
     }));
+};
+
+const mapRestaurantChangeRequests = (response) => {
+  const rows = extractRows(response);
+  return rows
+    .filter((item) => String(item?.status || "").toLowerCase() === "pending")
+    .map((item) => {
+      const isCod = item?.requestType === "cod";
+      const curCod = item?.currentData?.codMaxOrderAmount;
+      const reqCod = item?.requestedData?.codMaxOrderAmount;
+      const title = isCod ? "COD Limit Change Approval" : "Restaurant Location Change Approval";
+      const message = isCod
+        ? `${item?.restaurantName || "Restaurant"} requested to change Max COD limit from ₹${curCod ?? 500} to ₹${reqCod ?? 0}.`
+        : `${item?.restaurantName || "Restaurant"} requested to update its outlet location.`;
+
+      return {
+        id: `approval-restaurant-change-${String(item?._id || item?.id || "")}`,
+        title,
+        message,
+        type: "approval",
+        category: "restaurant_approval",
+        resource: "restaurants",
+        zoneId: String(item?.zoneId?._id || item?.zoneId || item?.requestedData?.zoneId || ""),
+        path: "/admin/food/restaurants/change-requests",
+        createdAt: item?.requestedAt || item?.createdAt || item?.updatedAt,
+        timeLabel: toDateLabel(item?.requestedAt || item?.createdAt || item?.updatedAt),
+        metaLabel: joinMeta(item?.restaurantName, isCod ? "COD Limit" : "Location", item?.ownerPhone),
+      };
+    });
 };
 
 const mapUserRestaurantSupport = (response) => {
@@ -479,6 +510,7 @@ const fetchSharedNotificationSources = (canRead) => {
         canRead("delivery") ? adminAPI.getDeliveryWithdrawals({ status: "pending", page: 1, limit: 50 }) : Promise.resolve({ data: { data: [] } }),
         canRead("delivery") ? adminAPI.getDeliveryPartners({ limit: 500, page: 1 }) : Promise.resolve({ data: { data: [] } }),
         canRead("orders") ? adminAPI.getPendingUndeliveredReturns() : Promise.resolve({ data: { data: [] } }),
+        canRead("restaurants") ? adminAPI.getRestaurantChangeRequests({ status: "pending", limit: 50 }) : Promise.resolve({ data: { data: [] } }),
   ]);
   })();
   return sharedSourcesPromise;
@@ -520,6 +552,7 @@ export default function useAdminNotifications(options = {}) {
         deliveryWithdrawalRes,
         deliveryPartnersRes,
         undeliveredRes,
+        changeRequestsRes,
       ] = results.map((_, i) => safeGet(i));
 
       const undeliveredRows = mapPendingUndelivered(undeliveredRes);
@@ -532,11 +565,20 @@ export default function useAdminNotifications(options = {}) {
         String(item?.id || "").startsWith("approval-undelivered-") &&
         !pendingUndeliveredIds.has(item.id);
 
+      const changeRequestRows = mapRestaurantChangeRequests(changeRequestsRes);
+      const changeRequestsFetched = results[11]?.status === "fulfilled";
+      const pendingChangeRequestIds = new Set(changeRequestRows.map((r) => r.id));
+      const isStaleChangeRequest = (item) =>
+        changeRequestsFetched &&
+        String(item?.id || "").startsWith("approval-restaurant-change-") &&
+        !pendingChangeRequestIds.has(item.id);
+
       const handoverRows = mapPendingHandovers(handoverRes);
       const emergencyRows = mapEmergencyOfflineRequests(deliveryPartnersRes);
 
       const fetchedPending = [
         ...undeliveredRows,
+        ...changeRequestRows,
         ...handoverRows,
         ...emergencyRows,
         ...mapPendingRestaurants(restaurantsRes),
@@ -552,7 +594,7 @@ export default function useAdminNotifications(options = {}) {
       // Filter tasks according to Subadmin permissions & assigned zones
       const aggregated = uniqueById([
         ...fetchedPending.filter((item) => item?.id && !dismissed.has(item.id)),
-        ...storedRealtime.filter((item) => item?.id && !dismissed.has(item.id) && !isStaleUndelivered(item)),
+        ...storedRealtime.filter((item) => item?.id && !dismissed.has(item.id) && !isStaleUndelivered(item) && !isStaleChangeRequest(item)),
       ])
         .filter((item) => checkAdminNotifAccess(item, currentAdmin))
         .sort((a, b) => toDateValue(b.createdAt) - toDateValue(a.createdAt));
@@ -639,6 +681,44 @@ export default function useAdminNotifications(options = {}) {
 
       socket.on("new_registration_alert", handleRegistrationAlert);
       socket.on("new_driver_registration", handleRegistrationAlert);
+
+      socket.on("restaurant_change_request", (data = {}) => {
+        const isCod = data?.requestType === "cod";
+        const curCod = data?.currentData?.codMaxOrderAmount;
+        const reqCod = data?.requestedData?.codMaxOrderAmount;
+        const restaurantName = data?.restaurantName || "Restaurant";
+        const title = isCod ? "💵 COD Limit Change Request" : "📍 Location Change Request";
+        const message = isCod
+          ? `${restaurantName} requested to change Max COD limit from ₹${curCod ?? 500} to ₹${reqCod ?? 0}.`
+          : `${restaurantName} requested to update its outlet location.`;
+        const rawId = String(data?.requestId || data?.id || Date.now());
+        const targetId = `approval-restaurant-change-${rawId}`;
+
+        const realTimeItem = {
+          id: targetId,
+          title,
+          message,
+          type: "approval",
+          category: "restaurant_approval",
+          resource: "restaurants",
+          zoneId: String(data?.zoneId || data?.requestedZoneId || ""),
+          path: "/admin/food/restaurants/change-requests",
+          createdAt: data?.requestedAt || new Date().toISOString(),
+          timeLabel: "Just now",
+          metaLabel: joinMeta(restaurantName, isCod ? "COD Limit" : "Location"),
+        };
+
+        const currentAdmin = getCurrentUser("admin");
+        if (!checkAdminNotifAccess(realTimeItem, currentAdmin)) return;
+
+        toast.info(title, { description: message });
+
+        saveDismissedIds(getDismissedIds().filter((id) => id !== targetId));
+        saveStoredRealtimeNotifs([realTimeItem, ...getStoredRealtimeNotifs()]);
+
+        setItems((prev) => uniqueById([realTimeItem, ...(Array.isArray(prev) ? prev : [])]));
+        dispatchAdminNotificationsUpdated();
+      });
 
       // Delivery partner could not reach the customer and wants to return the food to the restaurant.
       socket.on("admin_undelivered_request", (payload) => {

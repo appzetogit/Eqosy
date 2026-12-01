@@ -208,6 +208,7 @@ export default function AdminSidebar({ isOpen = false, onClose, onCollapseChange
     counts["/admin/food/categories"] = Number(badges.categories || 0)
 
     counts["/admin/food/restaurants/joining-request"] = Number(badges.restaurants || 0)
+    counts["/admin/food/restaurants/change-requests"] = Number(badges.restaurantChangeRequests || 0)
     counts["/admin/food/restaurants/complaints"] = Number(badges.restaurantComplaints || 0)
 
     counts["/admin/food/orders/pending"] = Number(badges.orders || 0)

@@ -461,9 +461,11 @@ export default function OrdersPage({ statusKey = "all" }) {
       const deliveryFee = Number(pricing.deliveryFee || 0)
       const platformFee = Number(pricing.platformFee || 0)
       const taxAmount = Number(pricing.tax || 0)
+      const surgeAmount = Number(pricing.surgeAmount || 0)
+      const additionalChargesTotal = Number(pricing.additionalChargesTotal || 0)
       const discountAmount = Number(pricing.discount || 0)
       const deliveryPartnerTip = Number(pricing.deliveryPartnerTip || 0)
-      const computedTotal = subtotal + deliveryFee + platformFee + taxAmount + deliveryPartnerTip - discountAmount
+      const computedTotal = subtotal + deliveryFee + platformFee + taxAmount + surgeAmount + additionalChargesTotal + deliveryPartnerTip - discountAmount
       const totalAmount = Number(
         pricing.total != null ? pricing.total : computedTotal
       )

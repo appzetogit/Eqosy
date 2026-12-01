@@ -968,9 +968,12 @@ Order again from this restaurant in the ${companyName} app.`
                         <span className="text-gray-800 dark:text-gray-200 font-medium">{"\u20B9"}{order.platformFee.toFixed(2)}</span>
                       </div>
                     )}
-                    {order.tax > 0 && (
-                      <div className="flex justify-between text-xs">
-                        <span className="text-gray-600 dark:text-gray-400">Tax</span>
+                    {!isGrocery && order.tax > 0 && (
+                      <div className="flex justify-between items-start text-xs py-0.5">
+                        <div className="flex flex-col">
+                          <span className="text-gray-600 dark:text-gray-400">Tax</span>
+                          <span className="text-[10px] text-gray-500 dark:text-gray-400 mt-0.5 font-medium">goes to government</span>
+                        </div>
                         <span className="text-gray-800 dark:text-gray-200 font-medium">{"\u20B9"}{order.tax.toFixed(2)}</span>
                       </div>
                     )}

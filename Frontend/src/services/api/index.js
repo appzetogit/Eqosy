@@ -246,6 +246,23 @@ export const adminAPI = {
     apiClient.get("/food/admin/restaurants/pending", {
       contextModule: "admin",
     }),
+  getRestaurantChangeRequests: (params = {}) =>
+    apiClient.get("/food/admin/restaurants/change-requests", {
+      params,
+      contextModule: "admin",
+    }),
+  approveRestaurantChangeRequest: (requestId) =>
+    apiClient.patch(
+      `/food/admin/restaurants/change-requests/${String(requestId)}/approve`,
+      {},
+      { contextModule: "admin" },
+    ),
+  rejectRestaurantChangeRequest: (requestId, reason) =>
+    apiClient.patch(
+      `/food/admin/restaurants/change-requests/${String(requestId)}/reject`,
+      { reason: String(reason || "").trim() },
+      { contextModule: "admin" },
+    ),
   /** List restaurant complaints (admin). */
   getRestaurantComplaints: (params = {}) =>
     apiClient.get("/food/admin/restaurants/complaints", {

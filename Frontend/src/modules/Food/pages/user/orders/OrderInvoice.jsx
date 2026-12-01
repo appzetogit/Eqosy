@@ -234,7 +234,7 @@ export default function OrderInvoice() {
                       <span>Delivery Fee:</span>
                       <span>₹{displayDelivery.toFixed(2)}</span>
                     </div>
-                    {(!invoiceFees.isGrocery || displayTax > 0) && (
+                    {!invoiceFees.isGrocery && displayTax > 0 && (
                       <div className="total-row flex justify-between text-xs sm:text-sm sm:text-base py-1 sm:py-2">
                         <span>Tax:</span>
                         <span>₹{displayTax.toFixed(2)}</span>

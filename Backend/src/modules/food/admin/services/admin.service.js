@@ -4,6 +4,7 @@ import { ValidationError, ForbiddenError } from '../../../../core/auth/errors.js
 import { logger } from '../../../../utils/logger.js';
 import { isSuperAdminLike, normalizeObjectIdList } from '../../../../core/admin/adminHierarchy.service.js';
 import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
+import { FoodRestaurantChangeRequest } from '../../restaurant/models/restaurantChangeRequest.model.js';
 import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
 import { DeliverySupportTicket } from '../../delivery/models/supportTicket.model.js';
 import { FoodZone } from '../models/zone.model.js';
@@ -6221,6 +6222,7 @@ export async function getSidebarBadges() {
             pendingRestaurantComplaints,
             pendingEmergencyOffline,
             pendingHandovers,
+            pendingRestaurantChangeRequests,
         ] = await Promise.all([
             FoodRestaurant.countDocuments({ status: 'pending' }),
             FoodDeliveryPartner.countDocuments({ status: 'pending' }),
@@ -6238,10 +6240,12 @@ export async function getSidebarBadges() {
             FoodSupportTicket.countDocuments({ status: 'open', restaurantId: { $exists: true } }),
             FoodDeliveryPartner.countDocuments({ 'emergencyOfflineRequest.status': 'pending' }),
             FoodOrder.countDocuments({ 'dispatch.handoverRequest.status': 'pending' }),
+            FoodRestaurantChangeRequest.countDocuments({ status: 'pending' }),
         ]);
 
         return {
             restaurants: pendingRestaurants,
+            restaurantChangeRequests: pendingRestaurantChangeRequests,
             deliveryPartners: pendingDeliveryPartners,
             emergencyOffline: pendingEmergencyOffline,
             handovers: pendingHandovers,

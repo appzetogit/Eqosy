@@ -92,6 +92,9 @@ router.get('/reports/customer-orders', requireFoodResourceAccess('reports', 'rep
 router.get('/reports/tax', requireFoodResourceAccess('reports', 'reports'), adminController.getTaxReport);
 router.get('/reports/tax/:id', requireFoodResourceAccess('reports', 'reports'), adminController.getTaxReportDetail);
 router.get('/restaurants/pending', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.getPendingRestaurants);
+router.get('/restaurants/change-requests', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.getRestaurantChangeRequests);
+router.patch('/restaurants/change-requests/:requestId/approve', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.approveRestaurantChangeRequestController);
+router.patch('/restaurants/change-requests/:requestId/reject', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.rejectRestaurantChangeRequestController);
 router.get('/restaurants/reviews', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.getRestaurantReviews);
 router.get('/restaurants/:id', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.getRestaurantById);
 router.get('/restaurants/:id/analytics', requireFoodResourceAccess('restaurants', 'restaurants'), adminController.getRestaurantAnalytics);

@@ -2448,9 +2448,12 @@ export default function OrderTracking({ isSharedView = false }) {
                 </span>
               </div>
             ))}
-            {Number(order.gst || order.tax || 0) > 0 && (
-              <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                <span>GST and {storeWord} Charges</span>
+            {!isGrocery && Number(order.gst || order.tax || 0) > 0 && (
+              <div className="flex justify-between items-start text-gray-600 dark:text-gray-400 py-0.5">
+                <div className="flex flex-col">
+                  <span>GST and {storeWord} Charges</span>
+                  <span className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 font-medium">goes to government</span>
+                </div>
                 <span className="font-medium text-gray-900 dark:text-white">{"\u20B9"}{Number(order.gst || order.tax).toFixed(2)}</span>
               </div>
             )}

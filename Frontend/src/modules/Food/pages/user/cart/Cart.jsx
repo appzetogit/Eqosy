@@ -3478,15 +3478,18 @@ function CartInner() {
                         )}
                       </div>
                     ))}
-                    {(!customerFees.isGrocery || gstCharges > 0) && (
-                      <div className="flex justify-between text-sm items-center">
-                        <button
-                          onClick={() => setShowGstModal(true)}
-                          className="text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors underline decoration-dotted underline-offset-4 decoration-gray-400 dark:decoration-gray-500"
-                        >
-                          {customerFees.isGrocery ? "GST and Charges" : "GST and Restaurant Charges"}
-                        </button>
-                        <span className="text-gray-800 dark:text-gray-200 font-medium">{isPricingAvailable ? `${RUPEE_SYMBOL}${gstCharges.toFixed(2)}` : "-"}</span>
+                    {!customerFees.isGrocery && (
+                      <div className="flex justify-between items-start text-sm py-1">
+                        <div className="flex flex-col">
+                          <button
+                            onClick={() => setShowGstModal(true)}
+                            className="text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 transition-colors underline decoration-dotted underline-offset-4 decoration-gray-400 dark:decoration-gray-500 text-left w-fit"
+                          >
+                            GST and Restaurant Charges
+                          </button>
+                          <span className="text-xs text-gray-500 dark:text-gray-400 mt-1 font-medium">goes to government</span>
+                        </div>
+                        <span className="text-gray-800 dark:text-gray-200 font-medium mt-0.5">{isPricingAvailable ? `${RUPEE_SYMBOL}${gstCharges.toFixed(2)}` : "-"}</span>
                       </div>
                     )}
                     {isPricingAvailable && Number(pricing?.roundOff || 0) !== 0 && (
@@ -3513,16 +3516,23 @@ function CartInner() {
                       </div>
                     )}
                     {isPricingAvailable && isCashSelected && codChargeTotal > 0 && (
-                      <>
+                      customerFees.isGrocery ? (
                         <div className="flex justify-between text-sm">
                           <span className="text-gray-600 dark:text-gray-400">COD Charge</span>
-                          <span className="text-gray-800 dark:text-gray-200 font-medium">{RUPEE_SYMBOL}{codChargeAmount.toFixed(2)}</span>
+                          <span className="text-gray-800 dark:text-gray-200 font-medium">{RUPEE_SYMBOL}{codChargeTotal.toFixed(2)}</span>
                         </div>
-                        <div className="flex justify-between text-sm">
-                          <span className="text-gray-600 dark:text-gray-400">GST on COD charge ({codChargeGstRate}%)</span>
-                          <span className="text-gray-800 dark:text-gray-200 font-medium">{RUPEE_SYMBOL}{codChargeGst.toFixed(2)}</span>
-                        </div>
-                      </>
+                      ) : (
+                        <>
+                          <div className="flex justify-between text-sm">
+                            <span className="text-gray-600 dark:text-gray-400">COD Charge</span>
+                            <span className="text-gray-800 dark:text-gray-200 font-medium">{RUPEE_SYMBOL}{codChargeAmount.toFixed(2)}</span>
+                          </div>
+                          <div className="flex justify-between text-sm">
+                            <span className="text-gray-600 dark:text-gray-400">GST on COD charge ({codChargeGstRate}%)</span>
+                            <span className="text-gray-800 dark:text-gray-200 font-medium">{RUPEE_SYMBOL}{codChargeGst.toFixed(2)}</span>
+                          </div>
+                        </>
+                      )
                     )}
                     <div className="flex justify-between text-base font-bold pt-3 mt-1 border-t border-gray-100 dark:border-gray-800 text-gray-900 dark:text-white">
                       <span>To Pay</span>
@@ -4113,7 +4123,7 @@ function CartInner() {
                     {
                       id: 'cash',
                       name: 'Cash on Delivery',
-                      description: pricing?.codRestaurantEnabled === false ? (Number(pricing?.codRestaurantMaxAmount) > 0 ? `This restaurant accepts COD only for orders up to ${RUPEE_SYMBOL}${pricing.codRestaurantMaxAmount}` : "This restaurant doesn't accept COD orders.") : (pricing?.codLimit != null && total >= pricing.codLimit) ? `COD is available only for orders below ${RUPEE_SYMBOL}${pricing.codLimit}` : pricing?.codBlocked ? `Unavailable until your ${RUPEE_SYMBOL}${pricing.codBlockedAmount} cancellation charge is paid` : codChargeTotal > 0 ? `Pay when order arrives · +${RUPEE_SYMBOL}${formatRupees(codChargeTotal)} COD charge (incl. GST)` : 'Pay when order arrives',
+                      description: pricing?.codRestaurantEnabled === false ? (Number(pricing?.codRestaurantMaxAmount) > 0 ? `This restaurant accepts COD only for orders up to ${RUPEE_SYMBOL}${pricing.codRestaurantMaxAmount}` : "This restaurant doesn't accept COD orders.") : (pricing?.codLimit != null && total >= pricing.codLimit) ? `COD is available only for orders below ${RUPEE_SYMBOL}${pricing.codLimit}` : pricing?.codBlocked ? `Unavailable until your ${RUPEE_SYMBOL}${pricing.codBlockedAmount} cancellation charge is paid` : codChargeTotal > 0 ? `Pay when order arrives · +${RUPEE_SYMBOL}${formatRupees(codChargeTotal)} COD charge${customerFees.isGrocery ? "" : " (incl. GST)"}` : 'Pay when order arrives',
                       disabled: pricing?.codRestaurantEnabled === false || (pricing?.codLimit != null && total >= pricing.codLimit) || Boolean(pricing?.codBlocked),
                       disabledText: pricing?.codRestaurantEnabled === false ? (Number(pricing?.codRestaurantMaxAmount) > 0 ? 'Order too high' : 'Not available') : (pricing?.codLimit != null && total >= pricing.codLimit) ? 'Order too high' : 'Pay charges first',
                       icon: <Banknote className="w-5 h-5" />,

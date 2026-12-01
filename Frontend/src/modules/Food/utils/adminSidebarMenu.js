@@ -74,6 +74,7 @@ export const adminSidebarMenu = [
         subItems: [
           { label: "Restaurants List", path: "/admin/food/restaurants" },
           { label: "New Joining Request", path: "/admin/food/restaurants/joining-request" },
+          { label: "Change Approvals", path: "/admin/food/restaurants/change-requests" },
           { label: "Restaurant Commission", path: "/admin/food/restaurants/commission" },
           { label: "Restaurant Performance", path: "/admin/food/restaurants/performance" },
           { label: "Commission League", path: "/admin/food/restaurants/commission-league" },

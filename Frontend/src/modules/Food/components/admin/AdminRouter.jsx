@@ -35,6 +35,7 @@ const DeliveryBoyViewMap = lazy(() => import("@food/pages/admin/restaurant/Deliv
 const RestaurantsList = lazy(() => import("@food/pages/admin/restaurant/RestaurantsList"));
 const AddRestaurant = lazy(() => import("@food/pages/admin/restaurant/AddRestaurant"));
 const JoiningRequest = lazy(() => import("@food/pages/admin/restaurant/JoiningRequest"));
+const RestaurantChangeApprovals = lazy(() => import("@food/pages/admin/restaurant/RestaurantChangeApprovals"));
 const CommissionLeague = lazy(() => import("@food/pages/admin/restaurant/CommissionLeague"));
 const PerformanceCenter = lazy(() => import("@food/pages/admin/performance/PerformanceCenter"));
 const CancellationCenter = lazy(() => import("@food/pages/admin/performance/CancellationCenter"));
@@ -259,6 +260,7 @@ export default function AdminRouter() {
             <Route path="restaurants/add" element={<AddRestaurant />} />
             <Route path="restaurants/edit/:id" element={<EditRestaurant />} />
             <Route path="restaurants/joining-request" element={<JoiningRequest />} />
+            <Route path="restaurants/change-requests" element={<RestaurantChangeApprovals />} />
             <Route path="restaurants/commission" element={<RestaurantCommission />} />
             <Route path="restaurants/performance" element={<RestaurantLeaderboard />} />
             <Route path="performance-center" element={<PerformanceCenter />} />

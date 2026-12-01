@@ -296,7 +296,7 @@ export async function recomputePricing(order, newItems) {
 
     const subtotal = r2(newItems.reduce((s, it) => s + num(it.price) * num(it.quantity), 0));
     const oldSubtotal = num(p.subtotal);
-    const isGrocery = Boolean(p.gstBreakdown?.rates);
+    const isGrocery = Boolean(p.isGrocery || p.gstBreakdown?.rates);
     const gstRate = num(p.gstRate);
     const gb = p.gstBreakdown || {};
 
@@ -320,8 +320,8 @@ export async function recomputePricing(order, newItems) {
     const additionalChargesGst = Math.round(num(configured.chargesTotal) * (chargeRate / 100));
     const tax = itemGst + num(gb.platform) + num(gb.delivery) + additionalChargesGst + num(gb.surge);
     const gstBreakdown = { ...gb, item: itemGst, additionalCharges: additionalChargesGst };
-    const userDeliveryFee = isGrocery ? r2(num(p.deliveryFee) + num(gb.delivery)) : num(p.deliveryFee);
-    const userTax = isGrocery ? Math.max(0, r2(tax - num(gb.delivery))) : tax;
+    const userDeliveryFee = isGrocery ? r2(num(p.deliveryFee) + tax) : num(p.deliveryFee);
+    const userTax = isGrocery ? 0 : tax;
 
     // Store commission: same frozen rule, new item total.
     let restaurantCommission;

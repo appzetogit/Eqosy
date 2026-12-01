@@ -1,5 +1,10 @@
 import mongoose from 'mongoose';
 import * as adminService from '../services/admin.service.js';
+import {
+    approveRestaurantChangeRequest,
+    listRestaurantChangeRequests,
+    rejectRestaurantChangeRequest
+} from '../../restaurant/services/restaurantChangeRequest.service.js';
 import { validateCategoryListQuery, validateCategoryRejectDto, validateCategoryUpsertDto } from '../validators/category.validator.js';
 import { validateCreateOfferDto, validateUpdateOfferDto, validateUpdateOfferCartVisibilityDto } from '../validators/offer.validator.js';
 import { validateAddDeliveryBonusDto } from '../validators/deliveryBonus.validator.js';
@@ -1163,6 +1168,57 @@ export async function rejectRestaurant(req, res, next) {
             success: true,
             message: 'Restaurant rejected successfully',
             data: restaurant
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function getRestaurantChangeRequests(req, res, next) {
+    try {
+        const data = await listRestaurantChangeRequests(req.query || {}, req.adminContext);
+        res.status(200).json({
+            success: true,
+            message: 'Restaurant change requests fetched successfully',
+            data
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function approveRestaurantChangeRequestController(req, res, next) {
+    try {
+        const { requestId } = req.params;
+        const result = await approveRestaurantChangeRequest(
+            requestId,
+            req.adminContext,
+            req.user?.userId || null
+        );
+        res.status(200).json({
+            success: true,
+            message: 'Restaurant change request approved successfully',
+            data: result
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function rejectRestaurantChangeRequestController(req, res, next) {
+    try {
+        const { requestId } = req.params;
+        const { reason } = req.body || {};
+        const result = await rejectRestaurantChangeRequest(
+            requestId,
+            reason,
+            req.adminContext,
+            req.user?.userId || null
+        );
+        res.status(200).json({
+            success: true,
+            message: 'Restaurant change request rejected successfully',
+            data: result
         });
     } catch (error) {
         next(error);

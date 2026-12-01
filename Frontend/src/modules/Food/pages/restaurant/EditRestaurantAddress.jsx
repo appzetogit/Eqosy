@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react"
 import { useNavigate } from "react-router-dom"
 import useRestaurantBackNavigation from "@food/hooks/useRestaurantBackNavigation"
-import { ArrowLeft, ChevronDown } from "lucide-react"
+import { ArrowLeft, ChevronDown, Clock, XCircle } from "lucide-react"
+import { toast } from "sonner"
 import BottomPopup from "@delivery/components/BottomPopup"
 import { restaurantAPI } from "@food/api"
 const debugLog = (...args) => {}
@@ -26,6 +27,8 @@ export default function EditRestaurantAddress() {
   const [selectedOption, setSelectedOption] = useState("minor_correction") // "update_address" or "minor_correction"
   const [lat, setLat] = useState(DEFAULT_LAT)
   const [lng, setLng] = useState(DEFAULT_LNG)
+  const [pendingLocationChange, setPendingLocationChange] = useState(null)
+  const [rejectedLocationChange, setRejectedLocationChange] = useState(null)
 
   // Format address from location object
   const formatAddress = (loc) => {
@@ -53,6 +56,8 @@ export default function EditRestaurantAddress() {
         const data = response?.data?.data?.restaurant || response?.data?.restaurant
         if (data) {
           setRestaurantName(data.name || "")
+          setPendingLocationChange(data.pendingLocationChange || null)
+          setRejectedLocationChange(data.latestRejectedLocationChange || null)
           if (data.location) {
             setLocation(data.location)
             const formatted = formatAddress(data.location)
@@ -157,12 +162,20 @@ export default function EditRestaurantAddress() {
           const response = await restaurantAPI.updateProfile({ location: updatedLocation })
           
           if (response?.data?.data?.restaurant) {
-            // Update local state
-            setLocation(updatedLocation)
-            // Dispatch event to notify other components
-            window.dispatchEvent(new Event("addressUpdated"))
+            const respRestaurant = response.data.data.restaurant
+            const pendingApproval = Boolean(
+              response?.data?.data?.pendingApproval || respRestaurant?.pendingLocationChange
+            )
+            setPendingLocationChange(respRestaurant?.pendingLocationChange || null)
+            setRejectedLocationChange(respRestaurant?.latestRejectedLocationChange || null)
             setShowSelectOptionDialog(false)
-            goBack()
+            if (pendingApproval) {
+              toast.success("Location change request sent to admin for approval. Live location will update once approved.")
+            } else {
+              setLocation(updatedLocation)
+              window.dispatchEvent(new Event("addressUpdated"))
+              goBack()
+            }
           } else {
             throw new Error("Invalid response from server")
           }
@@ -249,6 +262,24 @@ export default function EditRestaurantAddress() {
           <div className="mb-4">
             <p className="text-base text-gray-900">{address}</p>
           </div>
+
+          {pendingLocationChange ? (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+              <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold">Pending admin approval:</span>{" "}
+                {pendingLocationChange?.requestedData?.location?.formattedAddress || "New location requested"}
+              </div>
+            </div>
+          ) : rejectedLocationChange ? (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800">
+              <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold">Last location request rejected:</span>{" "}
+                {rejectedLocationChange.rejectionReason || "Rejected by admin"}
+              </div>
+            </div>
+          ) : null}
 
           {/* Update Button */}
           <div className="pb-4">

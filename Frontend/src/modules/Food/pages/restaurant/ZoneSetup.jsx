@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react"
 import { useNavigate } from "react-router-dom"
 import useRestaurantBackNavigation from "@food/hooks/useRestaurantBackNavigation"
-import { MapPin, Search, Save, Loader2, ArrowLeft } from "lucide-react"
+import { MapPin, Search, Save, Loader2, ArrowLeft, Clock, XCircle } from "lucide-react"
+import { toast } from "sonner"
 import RestaurantNavbar from "@food/components/restaurant/RestaurantNavbar"
 import { restaurantAPI } from "@food/api"
 import { getGoogleMapsApiKey } from "@food/utils/googleMapsApiKey"
@@ -551,11 +552,20 @@ export default function ZoneSetup() {
       })
 
       if (response?.data?.data?.restaurant) {
-        setRestaurantData(response.data.data.restaurant)
-        alert("Location saved successfully!")
-        
-        // Refresh the page to update navbar
-        window.location.reload()
+        const updatedRestaurant = response.data.data.restaurant
+        const pendingApproval = Boolean(
+          response?.data?.data?.pendingApproval || updatedRestaurant?.pendingLocationChange
+        )
+        setRestaurantData(updatedRestaurant)
+
+        if (pendingApproval) {
+          toast.success(
+            "Location change request sent to admin for approval. Your current location stays active until approved."
+          )
+        } else {
+          toast.success("Location saved successfully!")
+          window.location.reload()
+        }
       } else {
         throw new Error("Failed to save location")
       }
@@ -591,6 +601,29 @@ export default function ZoneSetup() {
             </div>
           </div>
         </div>
+
+        {/* Pending / Rejected Location Approval Status */}
+        {restaurantData?.pendingLocationChange ? (
+          <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Location change pending admin approval</p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Requested: {restaurantData.pendingLocationChange?.requestedData?.location?.formattedAddress || "New pinned location"}. Your existing outlet location remains live until admin approves this change.
+              </p>
+            </div>
+          </div>
+        ) : restaurantData?.latestRejectedLocationChange ? (
+          <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+            <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">Last location change request was rejected</p>
+              <p className="text-xs text-red-800 mt-0.5">
+                Reason: {restaurantData.latestRejectedLocationChange.rejectionReason || "Rejected by admin"}
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         {/* Search Bar */}
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-6">

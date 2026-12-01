@@ -89,7 +89,11 @@ export const updateRestaurantProfileController = async (req, res, next) => {
     try {
         const restaurantId = req.user?.userId;
         const restaurant = await updateRestaurantProfile(restaurantId, req.body || {});
-        return sendResponse(res, 200, 'Restaurant updated successfully', { restaurant });
+        const pendingApproval = Boolean(restaurant?.pendingApproval);
+        const message = pendingApproval
+            ? 'Location change request sent to admin for approval'
+            : 'Restaurant updated successfully';
+        return sendResponse(res, 200, message, { restaurant, pendingApproval });
     } catch (error) {
         next(error);
     }
@@ -110,9 +114,18 @@ export const updateRestaurantCodController = async (req, res, next) => {
         const restaurantId = req.user?.userId;
         const body = req.body || {};
         // New panel sends the maximum COD order amount; older app builds still send the codEnabled switch.
-        const restaurant = body.codMaxOrderAmount !== undefined
-            ? await updateRestaurantCodMaxOrderAmount(restaurantId, body.codMaxOrderAmount)
-            : await updateRestaurantCodEnabled(restaurantId, body.codEnabled);
+        if (body.codMaxOrderAmount !== undefined) {
+            const result = await updateRestaurantCodMaxOrderAmount(restaurantId, body.codMaxOrderAmount);
+            const message = result.pendingApproval
+                ? 'COD limit change request sent to admin for approval'
+                : 'COD limit is already set to this amount';
+            return sendResponse(res, 200, message, {
+                restaurant: result.restaurant,
+                pendingApproval: result.pendingApproval,
+                changeRequest: result.changeRequest
+            });
+        }
+        const restaurant = await updateRestaurantCodEnabled(restaurantId, body.codEnabled);
         return sendResponse(res, 200, 'COD setting updated successfully', { restaurant });
     } catch (error) {
         next(error);

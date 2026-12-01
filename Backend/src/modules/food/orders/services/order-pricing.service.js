@@ -668,14 +668,13 @@ export async function calculateOrderPricing(userId, dto) {
     item: itemGst, platform: platformGst, delivery: deliveryGst, additionalCharges: additionalChargesGst, surge: surgeGst,
     ...(isGrocery ? { rates: { item: 0, delivery: GROCERY_DELIVERY_GST_RATE, platform: GROCERY_SERVICE_GST_RATE, surge: GROCERY_SERVICE_GST_RATE, additionalCharges: GROCERY_SERVICE_GST_RATE } } : {}),
   };
-  // For Grocery orders, the customer-facing delivery charge includes delivery GST (calculated in background
-  // for admin & tax accounting) so users only see the tax-inclusive delivery fee, not a separate delivery tax.
+  // For Grocery orders, fold ALL GST (delivery + platform + surge + additional charges) into the
+  // customer-facing `userDeliveryFee` and set `userTax = 0` so customers never see a GST row.
+  // Background `deliveryFee`, `tax`, `gstBreakdown`, rider payout, and admin accounting remain exact.
   const userDeliveryFee = isGrocery
-    ? Math.round((deliveryFee + deliveryGst) * 100) / 100
+    ? Math.round((deliveryFee + tax) * 100) / 100
     : deliveryFee;
-  const userTax = isGrocery
-    ? Math.max(0, Math.round((tax - deliveryGst) * 100) / 100)
-    : tax;
+  const userTax = isGrocery ? 0 : tax;
 
   const rawTotal = Math.max(
     0,

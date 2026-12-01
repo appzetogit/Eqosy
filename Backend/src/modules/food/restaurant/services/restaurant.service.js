@@ -1,5 +1,10 @@
 import { FoodRestaurant } from '../models/restaurant.model.js';
 import { getRestaurantCodMaxOrderAmount } from '../../utils/codLimit.js';
+import {
+    getRestaurantChangeSummary,
+    submitCodChangeRequest,
+    submitLocationChangeRequest
+} from './restaurantChangeRequest.service.js';
 import { haversineKm } from '../../orders/services/order.helpers.js';
 import { getGoogleRoadDistance } from '../../orders/utils/googleMaps.js';
 
@@ -685,6 +690,19 @@ export const getCurrentRestaurantProfile = async (restaurantId) => {
     const profile = toRestaurantProfile(doc);
 
     try {
+        const changeSummary = await getRestaurantChangeSummary(doc._id);
+        profile.pendingLocationChange = changeSummary.pendingLocationChange;
+        profile.pendingCodChange = changeSummary.pendingCodChange;
+        profile.latestRejectedLocationChange = changeSummary.latestRejectedLocationChange;
+        profile.latestRejectedCodChange = changeSummary.latestRejectedCodChange;
+    } catch {
+        profile.pendingLocationChange = null;
+        profile.pendingCodChange = null;
+        profile.latestRejectedLocationChange = null;
+        profile.latestRejectedCodChange = null;
+    }
+
+    try {
         const { type, value, formattedRate } = await getCurrentCommissionDisplay(doc._id);
 
         profile.adminCommission = {
@@ -862,7 +880,7 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
     }
 
     const currentRestaurant = await FoodRestaurant.findById(restaurantId)
-        .select('restaurantName restaurantNameNormalized ownerPhone ownerPhoneDigits ownerPhoneLast10 primaryContactNumber status')
+        .select('restaurantName restaurantNameNormalized ownerPhone ownerPhoneDigits ownerPhoneLast10 primaryContactNumber status location addressLine1 addressLine2 area city state pincode landmark zoneId codMaxOrderAmount')
         .lean();
 
     if (!currentRestaurant) {
@@ -870,6 +888,17 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
     }
 
     const update = {};
+    let locationApprovalPending = false;
+    const hasLocationFieldsInBody =
+        body.location !== undefined ||
+        body.zoneId !== undefined ||
+        body.addressLine1 !== undefined ||
+        body.addressLine2 !== undefined ||
+        body.area !== undefined ||
+        body.city !== undefined ||
+        body.state !== undefined ||
+        body.pincode !== undefined ||
+        body.landmark !== undefined;
 
     // Owner/contact fields (used by restaurant Contact Details screens)
     if (body.ownerName !== undefined) {
@@ -962,7 +991,7 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
         }
     }
 
-    if (body.zoneId !== undefined) {
+    if (body.zoneId !== undefined && currentRestaurant.status !== 'approved') {
         const zoneId = String(body.zoneId || '').trim();
         update.zoneId = zoneId && mongoose.Types.ObjectId.isValid(zoneId)
             ? new mongoose.Types.ObjectId(zoneId)
@@ -1023,6 +1052,15 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
         if (!loc) {
             throw new ValidationError('Location must be an object');
         }
+    }
+
+    if (hasLocationFieldsInBody && currentRestaurant.status === 'approved') {
+        const locationRequestResult = await submitLocationChangeRequest(currentRestaurant, body);
+        if (locationRequestResult.changed) {
+            locationApprovalPending = true;
+        }
+    } else if (body.location !== undefined) {
+        const loc = body.location;
         const toStr = (v) => (v != null ? String(v).trim() : '');
         const formattedAddress = toStr(loc.formattedAddress || loc.address);
         update.addressLine1 = toStr(loc.addressLine1);
@@ -1182,7 +1220,11 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
     }
 
     if (!Object.keys(update).length) {
-        return getCurrentRestaurantProfile(restaurantId);
+        const profile = await getCurrentRestaurantProfile(restaurantId);
+        if (profile && locationApprovalPending) {
+            profile.pendingApproval = true;
+        }
+        return profile;
     }
 
     // Only move profile to pending review when sensitive business/KYC fields are changed.
@@ -1338,7 +1380,11 @@ export const updateRestaurantProfile = async (restaurantId, body = {}) => {
             doc.payoutVerification = fresh?.payoutVerification;
         }
 
-        return toRestaurantProfile(doc);
+        const profile = await getCurrentRestaurantProfile(restaurantId);
+        if (profile && locationApprovalPending) {
+            profile.pendingApproval = true;
+        }
+        return profile;
     } catch (err) {
         if (err && err.code === 11000) {
             throw new ValidationError('A restaurant with this name and phone already exists');
@@ -2329,14 +2375,20 @@ export const updateRestaurantCodMaxOrderAmount = async (restaurantId, amount) =>
     if (n > 100000) {
         throw new ValidationError('Maximum COD order amount cannot be more than Rs 1,00,000');
     }
-    // Only affects new orders: existing orders keep their own payment.method.
-    const doc = await FoodRestaurant.findByIdAndUpdate(
-        restaurantId,
-        { $set: { codMaxOrderAmount: Math.round(n) } },
-        { new: true, runValidators: true }
-    ).lean();
-    if (!doc) throw new ValidationError('Restaurant not found');
-    return toRestaurantProfile(doc);
+
+    const currentRestaurant = await FoodRestaurant.findById(restaurantId)
+        .select('restaurantName status zoneId codMaxOrderAmount')
+        .lean();
+    if (!currentRestaurant) throw new ValidationError('Restaurant not found');
+
+    // Only affects new orders once approved by admin; live codMaxOrderAmount stays unchanged until approval.
+    const result = await submitCodChangeRequest(currentRestaurant, n);
+    const restaurant = await getCurrentRestaurantProfile(restaurantId);
+    return {
+        restaurant,
+        pendingApproval: result.changed,
+        changeRequest: result.request
+    };
 };
 
 export const updateRestaurantCodEnabled = async (restaurantId, codEnabled) => {

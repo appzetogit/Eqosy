@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Banknote, Loader2 } from "lucide-react"
+import { Banknote, Clock, Loader2, XCircle } from "lucide-react"
 import { toast } from "sonner"
 import { restaurantAPI } from "@food/api"
 
@@ -12,16 +12,30 @@ const readMax = (restaurant) => {
     : n
 }
 
+const formatCodAmount = (amount) => (Number(amount) === 0 ? "₹0 (Off)" : `₹${Number(amount)}`)
+
 /**
  * Restaurant-level "Maximum COD order amount".
- * COD orders up to this amount reach the restaurant; above it the customer must pay online. 0 = no COD orders.
+ * Changes (increase or decrease) go to admin for approval; live codMaxOrderAmount stays active until approved.
  * Text is plain so the app's page translator renders it in the selected language.
  */
 export default function CodToggleCard({ className = "" }) {
   const [savedMax, setSavedMax] = useState(DEFAULT_COD_MAX_ORDER_AMOUNT)
   const [value, setValue] = useState(String(DEFAULT_COD_MAX_ORDER_AMOUNT))
+  const [pendingRequest, setPendingRequest] = useState(null)
+  const [rejectedRequest, setRejectedRequest] = useState(null)
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  const syncFromRestaurant = (restaurant) => {
+    const max = readMax(restaurant)
+    setSavedMax(max)
+    const pending = restaurant?.pendingCodChange || null
+    setPendingRequest(pending)
+    setRejectedRequest(restaurant?.latestRejectedCodChange || null)
+    const pendingVal = pending?.requestedData?.codMaxOrderAmount
+    setValue(String(pendingVal != null ? pendingVal : max))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -31,9 +45,7 @@ export default function CodToggleCard({ className = "" }) {
         const restaurant =
           response?.data?.data?.restaurant || response?.data?.restaurant || null
         if (cancelled) return
-        const max = readMax(restaurant)
-        setSavedMax(max)
-        setValue(String(max))
+        syncFromRestaurant(restaurant)
       })
       .catch(() => {})
       .finally(() => {
@@ -46,21 +58,33 @@ export default function CodToggleCard({ className = "" }) {
 
   const parsed = value.trim() === "" ? NaN : Number(value)
   const isValid = Number.isInteger(parsed) && parsed >= 0 && parsed <= 100000
-  const isDirty = isValid && parsed !== savedMax
+  const pendingAmount = pendingRequest?.requestedData?.codMaxOrderAmount
+  const isSameAsLive = isValid && parsed === savedMax
+  const isSameAsPending = isValid && pendingAmount != null && parsed === Number(pendingAmount)
+  const isDirty = isValid && !isSameAsLive && !isSameAsPending
 
   const save = async () => {
     if (saving || !isValid || !isDirty) return
     setSaving(true)
     try {
-      await restaurantAPI.updateCodMaxOrderAmount(parsed)
-      setSavedMax(parsed)
-      toast.success(
-        parsed === 0
-          ? "COD turned off. You will not get Cash on Delivery orders."
-          : `Saved. You will get COD orders up to ₹${parsed}.`,
-      )
+      const response = await restaurantAPI.updateCodMaxOrderAmount(parsed)
+      const data = response?.data?.data || response?.data || {}
+      const updatedRestaurant = data.restaurant || null
+      const pendingApproval = Boolean(data.pendingApproval)
+
+      if (updatedRestaurant) {
+        syncFromRestaurant(updatedRestaurant)
+      }
+
+      if (pendingApproval) {
+        toast.success(
+          `COD change request (${formatCodAmount(savedMax)} → ${formatCodAmount(parsed)}) sent to admin for approval. Current limit stays ${formatCodAmount(savedMax)} until approved.`,
+        )
+      } else {
+        toast.info("COD limit is already set to this amount.")
+      }
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Could not save the COD limit. Please try again.")
+      toast.error(err?.response?.data?.message || "Could not submit COD limit change. Please try again.")
     } finally {
       setSaving(false)
     }
@@ -76,11 +100,33 @@ export default function CodToggleCard({ className = "" }) {
           <p className="text-sm font-bold text-gray-900">Maximum COD order amount</p>
           <p className="text-xs text-gray-500">
             {savedMax === 0
-              ? "No Cash on Delivery orders will come to you"
-              : `COD orders up to ₹${savedMax} only. Above this, customers pay online.`}
+              ? "Active limit: No Cash on Delivery orders"
+              : `Active limit: COD orders up to ₹${savedMax}. Above this, customers pay online.`}
           </p>
         </div>
       </div>
+
+      {pendingRequest && (
+        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">Pending admin approval:</span>{" "}
+            Requested {formatCodAmount(pendingAmount)} (Live: {formatCodAmount(savedMax)})
+          </div>
+        </div>
+      )}
+
+      {!pendingRequest && rejectedRequest && (
+        <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+          <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">
+              Last COD request ({formatCodAmount(rejectedRequest?.requestedData?.codMaxOrderAmount)}) rejected:
+            </span>{" "}
+            {rejectedRequest.rejectionReason || "Rejected by admin"}
+          </div>
+        </div>
+      )}
 
       <form
         className="mt-3 flex items-stretch gap-2"
@@ -112,11 +158,13 @@ export default function CodToggleCard({ className = "" }) {
           disabled={!loaded || saving || !isDirty}
           className="px-4 rounded-lg bg-gray-900 text-white text-sm font-bold disabled:bg-gray-200 disabled:text-gray-500 flex items-center justify-center min-w-[72px]"
         >
-          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Request"}
         </button>
       </form>
       <p className="mt-1.5 text-[11px] text-gray-400">
-        {value !== "" && !isValid ? "Enter an amount from ₹0 to ₹1,00,000" : "Set ₹0 to stop all COD orders."}
+        {value !== "" && !isValid
+          ? "Enter an amount from ₹0 to ₹1,00,000"
+          : "Increase/decrease requires admin approval before taking effect. Set ₹0 to turn off COD."}
       </p>
     </div>
   )
