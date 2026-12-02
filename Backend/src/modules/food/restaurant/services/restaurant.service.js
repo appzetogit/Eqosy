@@ -18,7 +18,7 @@ const applyGoogleRoadDistance = async (docs, lat, lng) => {
         const rLat = Array.isArray(c) && c.length >= 2 ? Number(c[1]) : Number(r.location?.latitude ?? r.latitude);
         if (!Number.isFinite(rLat) || !Number.isFinite(rLng)) return;
         try {
-            const road = await getGoogleRoadDistance({ lat: Number(lat), lng: Number(lng) }, { lat: rLat, lng: rLng });
+            const road = await getGoogleRoadDistance({ lat: rLat, lng: rLng }, { lat: Number(lat), lng: Number(lng) });
             if (road?.distanceKm > 0) {
                 r.distanceInKm = road.distanceKm;
                 r.distance = road.distanceKm >= 1 ? `${road.distanceKm.toFixed(1)} km` : `${Math.round(road.distanceMeters)} m`;

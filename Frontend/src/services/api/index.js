@@ -671,6 +671,16 @@ export const adminAPI = {
     apiClient.delete(`/food/admin/orders/${String(orderId)}`, {
       contextModule: "admin",
     }),
+  acceptOrder: (orderId, body = {}) =>
+    apiClient.post(`/food/admin/orders/${String(orderId)}/accept`, body ?? {}, {
+      contextModule: "admin",
+    }),
+  rejectOrder: (orderId, reason = "") =>
+    apiClient.post(
+      `/food/admin/orders/${String(orderId)}/reject`,
+      typeof reason === "object" && reason !== null ? reason : { reason },
+      { contextModule: "admin" },
+    ),
   cancelOrder: (orderId, body = {}) =>
     apiClient.post(`/food/admin/orders/${String(orderId)}/cancel`, body, {
       contextModule: "admin",

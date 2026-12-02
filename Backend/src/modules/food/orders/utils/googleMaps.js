@@ -20,8 +20,8 @@ export async function getGoogleRoadDistance(origin, destination) {
     return null;
   }
 
-  // Cache key rounded to ~100m precision (3 decimal places)
-  const cacheKey = `${oLat.toFixed(3)},${oLng.toFixed(3)}->${dLat.toFixed(3)},${dLng.toFixed(3)}`;
+  // Cache key rounded to ~11m precision (4 decimal places)
+  const cacheKey = `${oLat.toFixed(4)},${oLng.toFixed(4)}->${dLat.toFixed(4)},${dLng.toFixed(4)}`;
   const cached = roadDistanceCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
     return cached.data;
@@ -38,18 +38,25 @@ export async function getGoogleRoadDistance(origin, destination) {
     const timeout = setTimeout(() => controller.abort(), 4000);
     const originStr = `${oLat},${oLng}`;
     const destStr = `${dLat},${dLng}`;
-    const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${originStr}&destination=${destStr}&mode=driving&key=${apiKey}`;
+    const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${originStr}&destination=${destStr}&mode=driving&alternatives=true&key=${apiKey}`;
 
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timeout);
     const data = await res.json();
 
-    if (data.status === 'OK' && data.routes?.[0]?.legs?.[0]) {
-      const leg = data.routes[0].legs[0];
+    if (data.status === 'OK' && Array.isArray(data.routes) && data.routes.length > 0) {
+      // Pick the shortest-distance route among alternatives so billing/display matches the shortest Google Maps route.
+      const shortestRoute = data.routes.reduce((best, r) => {
+        const d = Number(r?.legs?.[0]?.distance?.value || Infinity);
+        const bestD = Number(best?.legs?.[0]?.distance?.value || Infinity);
+        return d < bestD ? r : best;
+      }, data.routes[0]);
+      const leg = shortestRoute?.legs?.[0];
+      if (!leg) return null;
       const distanceMeters = Number(leg.distance?.value || 0);
       const distanceKm = Math.round((distanceMeters / 1000) * 10) / 10;
       const durationMins = Math.max(1, Math.round(Number(leg.duration?.value || 0) / 60));
-      const polyline = data.routes[0].overview_polyline?.points || '';
+      const polyline = shortestRoute.overview_polyline?.points || '';
 
       const result = { distanceKm, distanceMeters, durationMins, polyline };
       roadDistanceCache.set(cacheKey, { data: result, ts: Date.now() });

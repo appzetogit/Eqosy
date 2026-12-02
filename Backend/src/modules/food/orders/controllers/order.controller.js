@@ -494,6 +494,44 @@ export async function cancelOrderAdminController(req, res, next) {
     }
 }
 
+export async function acceptOrderAdminController(req, res, next) {
+    try {
+        const adminId = req.user?.userId;
+        const order = await orderService.acceptOrderAdmin(req.params.orderId, adminId, req.body || {}, req.adminContext);
+        const restaurantId = String(order?.restaurantId?._id || order?.restaurantId || '');
+        if (restaurantId) {
+            stopOrderRing('RESTAURANT', restaurantId, String(order?._id || order?.orderMongoId || req.params.orderId), {
+                order,
+                body: 'Order accepted by admin',
+            });
+        }
+        return sendResponse(res, 200, 'Order accepted successfully', { order });
+    } catch (err) {
+        next(err);
+    }
+}
+
+export async function rejectOrderAdminController(req, res, next) {
+    try {
+        const adminId = req.user?.userId;
+        const result = await orderService.rejectOrderAdmin(req.params.orderId, adminId, req.body || {}, req.adminContext);
+        const order = result?.order;
+        const restaurantId = String(order?.restaurantId?._id || order?.restaurantId || '');
+        if (restaurantId) {
+            stopOrderRing('RESTAURANT', restaurantId, String(order?._id || order?.orderMongoId || req.params.orderId), {
+                order,
+                body: 'Order rejected by admin',
+            });
+        }
+        const refundNote = result?.refund?.attempted
+            ? (result.refund.success ? ' Refund processed.' : ` Refund failed: ${result.refund.message}`)
+            : '';
+        return sendResponse(res, 200, `Order rejected.${refundNote}`, result);
+    } catch (err) {
+        next(err);
+    }
+}
+
 export async function refundOrderAdminController(req, res, next) {
     try {
         const adminId = req.user?.userId;

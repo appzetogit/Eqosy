@@ -820,7 +820,7 @@ export default function OrdersPage({ statusKey = "all" }) {
       }
     } catch (error) {
       debugError("Error accepting order:", error)
-      toast.error(error.response?.data?.message || "Failed to accept order")
+      toast.error(error.response?.data?.message || error.message || "Failed to accept order")
     } finally {
       setProcessingActionOrderId(null)
     }
@@ -851,7 +851,7 @@ export default function OrdersPage({ statusKey = "all" }) {
       }
     } catch (error) {
       debugError("Error rejecting order:", error)
-      toast.error(error.response?.data?.message || "Failed to reject order")
+      toast.error(error.response?.data?.message || error.message || "Failed to reject order")
     } finally {
       setProcessingActionOrderId(null)
     }

@@ -3397,6 +3397,51 @@ export async function refundOrderAdmin(orderId, adminId, refundAmount = null, ad
   return normalizeOrderForClient(order);
 }
 
+/**
+ * Admin accept order on behalf of the restaurant (moves pending order to 'preparing',
+ * notifies customer/restaurant, and starts auto-assign delivery dispatch).
+ */
+export async function acceptOrderAdmin(orderId, adminId, payload = {}, adminContext = null) {
+  const identity = buildOrderIdentityFilter(orderId);
+  if (!identity) throw new ValidationError("Order id required");
+
+  const order = await FoodOrder.findOne(identity);
+  if (!order) throw new NotFoundError("Order not found");
+  await assertSubadminOrderZoneAccess(order, adminContext);
+
+  const terminal = ["delivered", "cancelled_by_user", "cancelled_by_restaurant", "cancelled_by_admin"];
+  if (terminal.includes(order.orderStatus)) {
+    throw new ValidationError(`Order is already ${String(order.orderStatus).replace(/_/g, " ")}`);
+  }
+
+  const restaurantId = String(order.restaurantId?._id || order.restaurantId || "");
+  if (!restaurantId) {
+    throw new ValidationError("Restaurant not found for this order");
+  }
+
+  return updateOrderStatusRestaurant(
+    String(order._id),
+    restaurantId,
+    "preparing",
+    payload.note || "",
+    "",
+    payload.prepMinutes,
+  );
+}
+
+/**
+ * Admin reject pending order (delegates to cancelOrderAdmin with refund + notifications + ring stop).
+ */
+export async function rejectOrderAdmin(orderId, adminId, payload = {}, adminContext = null) {
+  const reason = String(payload.reason || payload.note || "").trim() || "Order rejected by admin";
+  return cancelOrderAdmin(
+    orderId,
+    adminId,
+    { reason, refund: payload.refund },
+    adminContext,
+  );
+}
+
 // ----- Customer unreachable -> return to restaurant (see order-return.service.js) -----
 export {
   requestUndeliveredReturn,

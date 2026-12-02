@@ -326,6 +326,8 @@ router.post('/orders/:orderId/undelivered/approve', orderController.approveUndel
 router.post('/orders/:orderId/undelivered/rescue', orderController.approveNoShowRescueAdminController);
 router.post('/orders/:orderId/undelivered/reject', orderController.rejectUndeliveredReturnAdminController);
 router.get('/orders/:orderId/available-partners', requireFoodResourceAccess('orders', 'orders'), orderController.listAvailableDeliveryPartnersForOrderController);
+router.post('/orders/:orderId/accept', requireFoodResourceAccess('orders', 'orders'), orderController.acceptOrderAdminController);
+router.post('/orders/:orderId/reject', requireFoodResourceAccess('orders', 'orders'), orderController.rejectOrderAdminController);
 router.post('/orders/:orderId/cancel', requireFoodResourceAccess('orders', 'orders'), orderController.cancelOrderAdminController);
 router.post('/orders/:orderId/refund', requireFoodResourceAccess('orders', 'orders'), orderController.refundOrderAdminController);
 router.delete('/orders/:orderId', requireFoodResourceAccess('orders', 'orders'), orderController.deleteOrderAdminController);
