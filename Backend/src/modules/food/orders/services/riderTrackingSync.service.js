@@ -1,9 +1,13 @@
+import mongoose from 'mongoose';
 import { logger } from '../../../../utils/logger.js';
 import { getFirebaseDB } from '../../../../config/firebase.js';
 import { trackRiderDistance } from '../../cancellation/services/cancellation.service.js';
+import { FoodOrder } from '../models/order.model.js';
 
 const lastBroadcastByOrder = new Map();
+const lastMongoPersistByOrder = new Map();
 const BROADCAST_THROTTLE_MS = 2000;
+const MONGO_PERSIST_THROTTLE_MS = 8000;
 
 /**
  * Shared real-time location sync for active delivery orders (used by both Socket.IO and REST background heartbeats).
@@ -13,6 +17,7 @@ export async function syncRiderTrackingUpdate({
     rooms = null,
     deliveryPartnerId,
     orderId,
+    trackingIds = [],
     userId = null,
     restaurantId = null,
     lat,
@@ -72,8 +77,10 @@ export async function syncRiderTrackingUpdate({
     }
 
     if (activeIo && activeRooms) {
-        const trackingRoom = activeRooms.tracking(orderKey);
-        activeIo.to(trackingRoom).emit('location-update', payload);
+        const roomIds = Array.from(new Set([orderKey, ...(Array.isArray(trackingIds) ? trackingIds : [])].map((v) => String(v || '').trim()).filter(Boolean)));
+        for (const id of roomIds) {
+            activeIo.to(activeRooms.tracking(id)).emit('location-update', payload);
+        }
         const peerTarget = socketSender || activeIo;
         if (userId) {
             peerTarget.to(activeRooms.user(userId)).emit('location-update', payload);
@@ -81,6 +88,28 @@ export async function syncRiderTrackingUpdate({
         if (restaurantId) {
             peerTarget.to(activeRooms.restaurant(restaurantId)).emit('location-update', payload);
         }
+    }
+
+    // Persist lastRiderLocation directly on FoodOrder (throttled) so REST polling clients
+    // always see fresh coordinates even without waiting 30s for BullMQ.
+    const lastPersistTs = lastMongoPersistByOrder.get(orderKey) || 0;
+    if (now - lastPersistTs >= MONGO_PERSIST_THROTTLE_MS) {
+        lastMongoPersistByOrder.set(orderKey, now);
+        if (lastMongoPersistByOrder.size > 5000) {
+            const oldestPersistKey = lastMongoPersistByOrder.keys().next().value;
+            if (oldestPersistKey) lastMongoPersistByOrder.delete(oldestPersistKey);
+        }
+        const filter = mongoose.Types.ObjectId.isValid(orderKey)
+            ? { $or: [{ _id: new mongoose.Types.ObjectId(orderKey) }, { orderId: orderKey }] }
+            : { orderId: orderKey };
+        FoodOrder.updateOne(filter, {
+            $set: {
+                lastRiderLocation: {
+                    type: 'Point',
+                    coordinates: [numLng, numLat],
+                },
+            },
+        }).catch(() => {});
     }
 
     try {

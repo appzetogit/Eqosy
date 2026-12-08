@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { FoodDeliveryPartner } from '../../modules/food/delivery/models/deliveryPartner.model.js';
 import { FoodOrder } from '../../modules/food/orders/models/order.model.js';
 import { logger } from '../../utils/logger.js';
@@ -55,8 +56,12 @@ const handleHotSync = async ({ userId, orderId }) => {
         }
 
         if (orderData && orderId) {
+            const orderKey = String(orderId);
+            const filter = mongoose.Types.ObjectId.isValid(orderKey)
+                ? { $or: [{ _id: new mongoose.Types.ObjectId(orderKey) }, { orderId: orderKey }] }
+                : { orderId: orderKey };
             updates.push(
-                FoodOrder.findOneAndUpdate({ orderId }, {
+                FoodOrder.findOneAndUpdate(filter, {
                     $set: {
                         lastRiderLocation: {
                             type: 'Point',

@@ -285,6 +285,15 @@ export function normalizeOrderForClient(orderDoc) {
   const mongoId = (order._id || orderDoc?._id || "").toString();
   const displayId = order.order_id || mongoId;
   const distanceKm = order.distanceKm ?? order.pricing?.distanceKm ?? order.pricing?.deliveryFeeBreakdown?.distanceKm ?? null;
+  const partnerLoc = order?.dispatch?.deliveryPartnerId?.lastLocation?.coordinates;
+  const partnerLat = order?.dispatch?.deliveryPartnerId?.lastLat;
+  const partnerLng = order?.dispatch?.deliveryPartnerId?.lastLng;
+  const fallbackRiderLocation =
+    Array.isArray(partnerLoc) && partnerLoc.length >= 2
+      ? { lat: partnerLoc[1], lng: partnerLoc[0] }
+      : Number.isFinite(Number(partnerLat)) && Number.isFinite(Number(partnerLng))
+        ? { lat: Number(partnerLat), lng: Number(partnerLng) }
+        : order?.deliveryState?.currentLocation || null;
   return {
     ...order,
     orderMongoId: mongoId,
@@ -302,7 +311,7 @@ export function normalizeOrderForClient(orderDoc) {
       currentLocation: order?.lastRiderLocation?.coordinates?.length >= 2 ? {
         lat: order.lastRiderLocation.coordinates[1],
         lng: order.lastRiderLocation.coordinates[0]
-      } : (order?.deliveryState?.currentLocation || null)
+      } : fallbackRiderLocation
     }
   };
 }

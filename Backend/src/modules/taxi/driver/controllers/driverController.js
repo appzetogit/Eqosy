@@ -35,7 +35,7 @@ import {
   hashPassword,
   signAccessToken,
 } from "../services/authService.js";
-import { cancelScheduledRideByDriver, emitToDriver } from "../../services/dispatchService.js";
+import { cancelScheduledRideByDriver, emitToDriver, emitToRoom, getRideRoom } from "../../services/dispatchService.js";
 import { calculateCancellationBill, getStoredCancellationBill } from "../../services/cancellationService.js";
 import { notifyLateAvailableDriver, getActivePendingDispatchForDriver } from "../../services/dispatchService.js";
 import { findZoneByPickup } from "../services/locationService.js";
@@ -51,9 +51,10 @@ import {
   verifyDriverLoginOtp,
 } from "../services/loginOtpService.js";
 import { verifyAccessToken } from "../../services/tokenService.js";
-import { clearDriverActiveRideIfStale } from "../../services/rideService.js";
+import { clearDriverActiveRideIfStale, getActiveRideForIdentity, updateRideDriverLocation } from "../../services/rideService.js";
 import { getWalletSettings } from "../../services/appSettingsService.js";
 import { RIDE_LIVE_STATUS, RIDE_STATUS } from "../../constants/index.js";
+import { SOCKET_EVENTS } from "../../socket/events.js";
 import {
   createRentalVehicleType,
   createBusService,
@@ -2405,7 +2406,7 @@ export const getPendingDriverDispatch = async (req, res) => {
 };
 
 export const updateDriverLocation = async (req, res) => {
-  const { location, coordinates: bodyCoords, lat, lng } = req.body;
+  const { location, coordinates: bodyCoords, lat, lng, rideId, heading = null, speed = null } = req.body || {};
   const rawCoords = location || bodyCoords || (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? [Number(lng), Number(lat)] : null);
   if (!rawCoords) {
     throw new ApiError(400, "Location coordinates are required");
@@ -2425,6 +2426,30 @@ export const updateDriverLocation = async (req, res) => {
 
   if (!driver) {
     throw new ApiError(404, "Driver not found");
+  }
+
+  // When REST location updates arrive (e.g. lockscreen/background), also update any active ride
+  // and broadcast to the passenger tracking room so the user map updates even while socket is asleep.
+  if (driver.isOnRide || rideId) {
+    try {
+      let targetRideId = rideId && mongoose.Types.ObjectId.isValid(String(rideId)) ? String(rideId) : null;
+      if (!targetRideId && driver.isOnRide) {
+        const activeRide = await getActiveRideForIdentity({ role: 'driver', entityId: req.auth.sub });
+        if (activeRide?._id) targetRideId = String(activeRide._id);
+      }
+      if (targetRideId) {
+        const locationUpdate = await updateRideDriverLocation({
+          rideId: targetRideId,
+          driverId: req.auth.sub,
+          coordinates,
+          heading,
+          speed,
+        });
+        emitToRoom(getRideRoom(targetRideId), SOCKET_EVENTS.RIDE_DRIVER_LOCATION_UPDATED, locationUpdate);
+      }
+    } catch {
+      // Best-effort ride sync; do not fail driver location heartbeat if ride just completed.
+    }
   }
 
   res.json({

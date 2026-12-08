@@ -364,7 +364,34 @@ export const updateDeliveryAvailability = async (userId, payload) => {
         numLat <= 90 &&
         numLng >= -180 &&
         numLng <= 180;
-    const isAlreadyOnlineLocationPing = partner.availabilityStatus === 'online' && validStatus === 'online' && hasValidCoords;
+
+    // Look up active order early so background location heartbeats while delivering an order
+    // are never blocked by gig-window or selfie checks (even if shift ended mid-delivery).
+    let activeOrderForPing = null;
+    if (validStatus === 'online' && hasValidCoords) {
+        const activeOrderQuery = {
+            'dispatch.deliveryPartnerId': partner._id,
+            orderStatus: {
+                $in: ['confirmed', 'preparing', 'ready_for_pickup', 'reached_pickup', 'picked_up', 'reached_drop']
+            },
+        };
+        if (orderId) {
+            if (mongoose.Types.ObjectId.isValid(String(orderId))) {
+                activeOrderQuery._id = new mongoose.Types.ObjectId(String(orderId));
+            } else {
+                activeOrderQuery.orderId = String(orderId);
+            }
+        }
+        activeOrderForPing = await FoodOrder.findOne(activeOrderQuery)
+            .select('_id orderId userId restaurantId')
+            .sort({ createdAt: -1 })
+            .lean();
+    }
+
+    const isAlreadyOnlineLocationPing =
+        validStatus === 'online' &&
+        hasValidCoords &&
+        (partner.availabilityStatus === 'online' || Boolean(activeOrderForPing));
 
     const todayKey = new Date().toISOString().slice(0, 10);
 
@@ -501,31 +528,14 @@ export const updateDeliveryAvailability = async (userId, payload) => {
 
     if (validStatus === 'online' && hasValidCoords) {
         try {
-            const activeOrderQuery = {
-                'dispatch.deliveryPartnerId': partner._id,
-                orderStatus: {
-                    $in: ['confirmed', 'preparing', 'ready_for_pickup', 'reached_pickup', 'picked_up', 'reached_drop']
-                },
-            };
-            if (orderId) {
-                if (mongoose.Types.ObjectId.isValid(String(orderId))) {
-                    activeOrderQuery._id = new mongoose.Types.ObjectId(String(orderId));
-                } else {
-                    activeOrderQuery.orderId = String(orderId);
-                }
-            }
-            const activeOrder = await FoodOrder.findOne(activeOrderQuery)
-                .select('_id orderId userId restaurantId')
-                .sort({ createdAt: -1 })
-                .lean();
-
-            if (activeOrder) {
+            if (activeOrderForPing) {
                 const { syncRiderTrackingUpdate } = await import('../../orders/services/riderTrackingSync.service.js');
                 await syncRiderTrackingUpdate({
                     deliveryPartnerId: partner._id,
-                    orderId: activeOrder.orderId || activeOrder._id,
-                    userId: activeOrder.userId || null,
-                    restaurantId: activeOrder.restaurantId || null,
+                    orderId: activeOrderForPing.orderId || activeOrderForPing._id,
+                    trackingIds: [activeOrderForPing.orderId, String(activeOrderForPing._id)].filter(Boolean),
+                    userId: activeOrderForPing.userId || null,
+                    restaurantId: activeOrderForPing.restaurantId || null,
                     lat: numLat,
                     lng: numLng,
                     heading,
