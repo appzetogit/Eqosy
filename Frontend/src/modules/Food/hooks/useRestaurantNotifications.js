@@ -6,6 +6,7 @@ import { restaurantAPI } from '@food/api';
 import alertSound from '@food/assets/audio/alert.mp3';
 import { toast } from 'sonner';
 import { dispatchNotificationInboxRefresh } from '@food/hooks/useNotificationInbox';
+import { getPushServiceWorkerRegistration } from '@food/utils/firebaseMessaging';
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
 const debugError = (...args) => {}
@@ -89,6 +90,7 @@ export const useRestaurantNotifications = () => {
   const audioRef = useRef(null);
   const activeOrderRef = useRef(null);
   const alertLoopTimerRef = useRef(null);
+  const alertLoopMaxTimerRef = useRef(null);
   const alertLoopStartedAtRef = useRef(0);
   const userInteractedRef = useRef(false); // Track user interaction for autoplay policy
   const audioUnlockAttemptedRef = useRef(false);
@@ -155,7 +157,7 @@ export const useRestaurantNotifications = () => {
 
     try {
       if ('serviceWorker' in navigator) {
-        const registration = await navigator.serviceWorker.getRegistration();
+        const registration = await getPushServiceWorkerRegistration();
         if (registration) {
           await registration.showNotification(notificationOptions.title, {
             body: notificationOptions.body,
@@ -163,7 +165,7 @@ export const useRestaurantNotifications = () => {
             renotify: true,
             requireInteraction: true,
             silent: false,
-            vibrate: [200, 100, 200, 100, 300],
+            vibrate: [500, 200, 500, 200, 500, 200, 500],
             icon: '/eqosy-logo.png',
             data: notificationOptions.data,
           });
@@ -195,6 +197,10 @@ export const useRestaurantNotifications = () => {
       clearInterval(alertLoopTimerRef.current);
       alertLoopTimerRef.current = null;
     }
+    if (alertLoopMaxTimerRef.current) {
+      clearTimeout(alertLoopMaxTimerRef.current);
+      alertLoopMaxTimerRef.current = null;
+    }
     alertLoopStartedAtRef.current = 0;
     if (audioRef.current) {
       try {
@@ -204,10 +210,10 @@ export const useRestaurantNotifications = () => {
     }
   };
 
-  const startAlertLoop = (maxDurationMs = 3000) => {
+  const startAlertLoop = (maxDurationMs = ALERT_LOOP_MAX_MS) => {
     stopAlertLoop();
     alertLoopStartedAtRef.current = Date.now();
-    const maxMs = Number(maxDurationMs) || 3000;
+    const maxMs = Number(maxDurationMs) || ALERT_LOOP_MAX_MS;
 
     alertLoopTimerRef.current = setInterval(() => {
       const elapsed = Date.now() - alertLoopStartedAtRef.current;
@@ -216,13 +222,14 @@ export const useRestaurantNotifications = () => {
         return;
       }
 
-      // Keep re-alerting while order is pending and tab is not visible.
+      // Keep re-alerting while order is pending and tab is backgrounded / lockscreen.
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         playNotificationSound(activeOrderRef.current);
+        showBackgroundOrderNotification(activeOrderRef.current);
       }
     }, ALERT_LOOP_INTERVAL_MS);
 
-    setTimeout(() => {
+    alertLoopMaxTimerRef.current = setTimeout(() => {
       stopAlertLoop();
     }, maxMs);
   };
@@ -405,7 +412,10 @@ export const useRestaurantNotifications = () => {
             const key = getOrderAlertKey(o);
             return key && !alertedOrderIdsRef.current.has(key);
           });
-          freshOrders.slice(0, 5).forEach((o) => handleIncomingOrderAlert(o));
+          if (freshOrders.length > 0) {
+            setNewOrder(freshOrders[0]);
+            freshOrders.slice(0, 5).forEach((o) => handleIncomingOrderAlert(o));
+          }
         }
       } catch (error) {
         // Non-blocking: keep polling.
@@ -710,9 +720,9 @@ export const useRestaurantNotifications = () => {
       timeout: 20000,
       forceNew: false,
       autoConnect: true,
-      auth: {
+      auth: (cb) => cb({
         token: localStorage.getItem('restaurant_accessToken') || localStorage.getItem('accessToken')
-      }
+      })
     });
 
     socketRef.current.on('connect', () => {
@@ -984,18 +994,19 @@ export const useRestaurantNotifications = () => {
         }
       }
 
-      // Remove listeners after first interaction
-      document.removeEventListener('click', handleUserInteraction);
-      document.removeEventListener('touchstart', handleUserInteraction);
-      document.removeEventListener('keydown', handleUserInteraction);
-      window.removeEventListener('pointerdown', handleUserInteraction);
+      if (audioUnlockAttemptedRef.current) {
+        document.removeEventListener('click', handleUserInteraction);
+        document.removeEventListener('touchstart', handleUserInteraction);
+        document.removeEventListener('keydown', handleUserInteraction);
+        window.removeEventListener('pointerdown', handleUserInteraction);
+      }
     };
     
-    // Listen for user interaction
-    document.addEventListener('click', handleUserInteraction, { once: true });
-    document.addEventListener('touchstart', handleUserInteraction, { once: true });
-    document.addEventListener('keydown', handleUserInteraction, { once: true });
-    window.addEventListener('pointerdown', handleUserInteraction, { once: true, passive: true });
+    // Listen for user interaction until audio unlock actually succeeds
+    document.addEventListener('click', handleUserInteraction, { passive: true });
+    document.addEventListener('touchstart', handleUserInteraction, { passive: true });
+    document.addEventListener('keydown', handleUserInteraction, { passive: true });
+    window.addEventListener('pointerdown', handleUserInteraction, { passive: true });
     
     return () => {
       document.removeEventListener('click', handleUserInteraction);
@@ -1029,17 +1040,20 @@ export const useRestaurantNotifications = () => {
         audioRef.current.volume = 1;
         audioRef.current.currentTime = 0;
         audioRef.current.play().catch(error => {
-          // Don't log autoplay policy errors as they're expected
-          if (!error.message?.includes('user didn\'t interact') && !error.name?.includes('NotAllowedError')) {
-            debugWarn('Error playing notification sound:', error);
-            // Fallback: try one-shot audio instance (more reliable in background tabs on some browsers)
-            try {
-              const fallbackAudio = new Audio(resolveAudioSource(alertSound, `restaurant-alert-${Date.now()}`));
-              fallbackAudio.volume = 1;
-              fallbackAudio.play().catch(() => {});
-            } catch (fallbackError) {
-              debugWarn('Fallback audio playback failed:', fallbackError);
+          if (error?.name === 'NotAllowedError' || error?.message?.includes('user didn\'t interact')) {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('push-sound-blocked'));
             }
+            return;
+          }
+          debugWarn('Error playing notification sound:', error);
+          // Fallback: try one-shot audio instance (more reliable in background tabs on some browsers)
+          try {
+            const fallbackAudio = new Audio(resolveAudioSource(alertSound, `restaurant-alert-${Date.now()}`));
+            fallbackAudio.volume = 1;
+            fallbackAudio.play().catch(() => {});
+          } catch (fallbackError) {
+            debugWarn('Fallback audio playback failed:', fallbackError);
           }
         });
       }

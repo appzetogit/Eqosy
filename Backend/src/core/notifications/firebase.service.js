@@ -384,6 +384,7 @@ const buildMessagePayload = (payload = {}, token) => {
             body: notification.body,
             icon: image || payload.icon || '/favicon.ico',
             silent: !(ring || isChat),
+            ...(ring ? { requireInteraction: true } : {}),
             ...(orderTag ? { tag: orderTag, renotify: ring } : {})
         },
         ...(targetLink ? { fcm_options: { link: targetLink } } : {})

@@ -1373,6 +1373,13 @@ export default function OrdersMain() {
 
   // Best-effort unlock for popup buzzer so it can keep playing when tab is backgrounded.
   useEffect(() => {
+    const removeListeners = () => {
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("touchstart", unlockAudio);
+      window.removeEventListener("click", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+    };
+
     const unlockAudio = async () => {
       if (audioUnlockedRef.current || !audioRef.current) return;
       try {
@@ -1383,6 +1390,7 @@ export default function OrdersMain() {
         audioRef.current.muted = false;
         audioRef.current.volume = 1;
         audioUnlockedRef.current = true;
+        removeListeners();
 
         // If an order popup is already open, start buzzing immediately after unlock.
         if (showNewOrderPopupRef.current && !isMutedRef.current) {
@@ -1391,19 +1399,19 @@ export default function OrdersMain() {
           audioRef.current.play().catch(() => { });
         }
       } catch (_) {
-        audioRef.current.muted = false;
+        if (audioRef.current) audioRef.current.muted = false;
       }
     };
 
-    window.addEventListener("pointerdown", unlockAudio, {
-      once: true,
-      passive: true,
-    });
-    window.addEventListener("keydown", unlockAudio, { once: true });
+    window.addEventListener("pointerdown", unlockAudio, { passive: true });
+    window.addEventListener("touchstart", unlockAudio, { passive: true });
+    window.addEventListener("click", unlockAudio, { passive: true });
+    window.addEventListener("keydown", unlockAudio, { passive: true });
+    window.addEventListener("push-sound-enabled", unlockAudio);
 
     return () => {
-      window.removeEventListener("pointerdown", unlockAudio);
-      window.removeEventListener("keydown", unlockAudio);
+      removeListeners();
+      window.removeEventListener("push-sound-enabled", unlockAudio);
     };
   }, []);
 
@@ -1474,14 +1482,15 @@ export default function OrdersMain() {
               return false;
             }
 
-            const isConfirmed = order.status === "confirmed";
+            const orderStatus = String(order.status || order.orderStatus || "").toLowerCase();
+            if (["awaiting_customer", "awaiting_payment", "applying"].includes(order?.fulfilment?.state)) {
+              return false;
+            }
+            const isPendingReview = orderStatus === "created" || orderStatus === "confirmed";
 
-            if (isConfirmed && !order.scheduledAt) return true; // ordinary confirmed fallback
+            if (isPendingReview && !order.scheduledAt) return true; // ordinary new-order fallback
 
-            if (
-              order.scheduledAt &&
-              (order.status === "created" || order.status === "confirmed")
-            ) {
+            if (order.scheduledAt && isPendingReview) {
               const scheduledTime = new Date(order.scheduledAt).getTime();
               // Show popup if scheduled time is <= 20 mins from now
               if (scheduledTime <= now + 20 * 60000) return true;
@@ -1552,7 +1561,12 @@ export default function OrdersMain() {
         audioRef.current.currentTime = 0;
         audioRef.current
           .play()
-          .catch((err) => debugLog("Audio play failed:", err));
+          .catch((err) => {
+            debugLog("Audio play failed:", err);
+            if (err?.name === "NotAllowedError" || err?.message?.includes("interact")) {
+              window.dispatchEvent(new CustomEvent("push-sound-blocked"));
+            }
+          });
       }
     } else if (audioRef.current) {
       audioRef.current.pause();
@@ -1911,7 +1925,12 @@ export default function OrdersMain() {
         audioRef.current.currentTime = 0;
         audioRef.current
           .play()
-          .catch((err) => debugLog("Audio play failed:", err));
+          .catch((err) => {
+            debugLog("Audio play failed:", err);
+            if (err?.name === "NotAllowedError" || err?.message?.includes("interact")) {
+              window.dispatchEvent(new CustomEvent("push-sound-blocked"));
+            }
+          });
       }
     }
   };

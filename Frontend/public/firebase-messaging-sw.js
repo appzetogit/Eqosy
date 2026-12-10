@@ -5,6 +5,19 @@ importScripts("https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging-com
 const sanitize = (value) => String(value || "").trim().replace(/^['"]|['"]$/g, "");
 const PUSH_DEBUG_PREFIX = "[push-sw]";
 const pushDebugLog = () => { };
+const recentlyHandledPushEvents = new Map();
+
+function wasPushRecentlyHandled(dedupKey) {
+  if (!dedupKey) return false;
+  const now = Date.now();
+  for (const [k, ts] of recentlyHandledPushEvents.entries()) {
+    if (now - ts > 6000) recentlyHandledPushEvents.delete(k);
+  }
+  if (recentlyHandledPushEvents.has(dedupKey)) return true;
+  recentlyHandledPushEvents.set(dedupKey, now);
+  return false;
+}
+
 const getNotificationKey = (payload) =>
   payload?.data?.notificationTag ||
   payload?.data?.notificationId ||
@@ -16,6 +29,9 @@ const getNotificationKey = (payload) =>
     payload?.data?.orderId || "",
     payload?.data?.targetUrl || payload?.data?.link || "",
   ].join("::");
+
+const getEventDedupKey = (payload) =>
+  `${getNotificationKey(payload)}::${payload?.data?.ringRepeat || ""}::${payload?.data?.type || ""}`;
 
 // The restaurant / rider acted on an order (accept, reject, expired): remove its ringing notification.
 async function closeOrderNotifications(payload = {}) {
@@ -110,7 +126,11 @@ function getTargetPathFromPayload(payload = {}) {
 
   try {
     const url = new URL(rawTarget, self.location.origin);
-    return url.pathname || "/";
+    const pathname = url.pathname || "/";
+    if (pathname === "/restaurant" || pathname.startsWith("/restaurant/")) {
+      return `/food${pathname}`;
+    }
+    return pathname;
   } catch {
     return "/";
   }
@@ -203,6 +223,10 @@ async function loadFirebaseWebConfig() {
       return;
     }
 
+    if (wasPushRecentlyHandled(getEventDedupKey(payload))) {
+      return;
+    }
+
     const visibleClient = await hasVisibleClientForTarget(payload);
 
     if (!visibleClient) {
@@ -227,7 +251,7 @@ async function loadFirebaseWebConfig() {
       const isChat = isChatMessage(msgType, payload?.data || {});
       const isRide = isTaxiRideType(msgType, payload?.data || {});
 
-      self.registration.showNotification(title, {
+      await self.registration.showNotification(title, {
         body,
         icon: "/eqosy-logo.png",
         badge: "/eqosy-logo.png",
@@ -238,7 +262,7 @@ async function loadFirebaseWebConfig() {
         requireInteraction: playSound && !isChat,
         sound: playSound ? getSoundPath(payload) : undefined,
         vibrate: playSound
-          ? (isRide ? [500, 200, 500, 200, 500, 200, 500] : [200, 100, 200, 100, 300])
+          ? (isRide ? [500, 200, 500, 200, 500, 200, 500] : [500, 200, 500, 200, 500, 200, 500])
           : undefined,
         data: payload?.data || {},
       });
@@ -266,6 +290,10 @@ self.addEventListener("push", (event) => {
       if (isRingStop(payload)) {
         await closeOrderNotifications(payload);
         await notifyOpenClients(payload);
+        return;
+      }
+
+      if (wasPushRecentlyHandled(getEventDedupKey(payload))) {
         return;
       }
 
@@ -299,7 +327,7 @@ self.addEventListener("push", (event) => {
           requireInteraction: playSound && !isChat,
           sound: playSound ? getSoundPath(payload) : undefined,
           vibrate: playSound
-            ? (isRide ? [500, 200, 500, 200, 500, 200, 500] : [200, 100, 200, 100, 300])
+            ? (isRide ? [500, 200, 500, 200, 500, 200, 500] : [500, 200, 500, 200, 500, 200, 500])
             : undefined,
           data: payload?.data || {},
         });
