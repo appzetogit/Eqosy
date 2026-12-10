@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { BellRing, Volume2 } from "lucide-react";
 import { Button } from "@food/components/ui/button";
-import { enablePushNotificationSound, isPushSoundEnabled } from "@food/utils/firebaseMessaging";
+import {
+  enablePushNotificationSound,
+  isPushSoundUnlockedInSession,
+} from "@food/utils/firebaseMessaging";
 
 function isMobileDevice() {
   if (typeof window === "undefined" || typeof navigator === "undefined") return false;
@@ -18,34 +21,55 @@ function isMobileDevice() {
   return Boolean(isMobileUserAgent || isSmallViewport || isWebView);
 }
 
+function isPartnerOrderRoute(pathname = "") {
+  return (
+    (pathname.startsWith("/food/restaurant") &&
+      !pathname.startsWith("/food/restaurants") &&
+      !pathname.includes("/login") &&
+      !pathname.includes("/otp") &&
+      !pathname.includes("/signup") &&
+      !pathname.includes("/welcome")) ||
+    (pathname.startsWith("/food/delivery") && !pathname.includes("/login") && !pathname.includes("/otp"))
+  );
+}
+
 export default function PushSoundEnableButton() {
   const location = useLocation();
-  const [enabled, setEnabled] = useState(() => isPushSoundEnabled());
+  const [sessionUnlocked, setSessionUnlocked] = useState(() => isPushSoundUnlockedInSession());
   const [permission, setPermission] = useState(() =>
     typeof Notification === "undefined" ? "unsupported" : Notification.permission,
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isMobile, setIsMobile] = useState(() => isMobileDevice());
   const isAdminRoute = location.pathname.startsWith("/admin");
+  const isPartnerRoute = isPartnerOrderRoute(location.pathname);
+
   const shouldShowPrompt = useMemo(() => {
-    if (isMobile) return false;
     if (isAdminRoute) return false;
-    if (permission === "denied") return false;
-    return permission !== "granted" || !enabled;
-  }, [enabled, isAdminRoute, isMobile, permission]);
+    // On mobile browsers, show the sound/notification prompt on partner routes (restaurant/delivery)
+    // because background/lockscreen rings require notification permission + a session tap to unlock audio.
+    if (isMobile && !isPartnerRoute) return false;
+    if (permission === "denied") return !sessionUnlocked && isPartnerRoute;
+    return permission !== "granted" || !sessionUnlocked;
+  }, [sessionUnlocked, isAdminRoute, isMobile, isPartnerRoute, permission]);
 
   useEffect(() => {
     const syncState = () => {
-      setEnabled(isPushSoundEnabled());
+      setSessionUnlocked(isPushSoundUnlockedInSession());
       setIsMobile(isMobileDevice());
       setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
     };
+    const handleBlocked = () => {
+      setSessionUnlocked(false);
+    };
 
     window.addEventListener("push-sound-enabled", syncState);
+    window.addEventListener("push-sound-blocked", handleBlocked);
     window.addEventListener("resize", syncState);
 
     return () => {
       window.removeEventListener("push-sound-enabled", syncState);
+      window.removeEventListener("push-sound-blocked", handleBlocked);
       window.removeEventListener("resize", syncState);
     };
   }, []);
@@ -53,34 +77,27 @@ export default function PushSoundEnableButton() {
   const handleEnable = async () => {
     setIsSubmitting(true);
     if (typeof Notification !== "undefined" && Notification.permission === "default") {
-      const requestedPermission = await Notification.requestPermission();
+      const requestedPermission = await Notification.requestPermission().catch(() => Notification.permission);
       setPermission(requestedPermission);
-      if (requestedPermission !== "granted") {
-        setIsSubmitting(false);
-        return;
-      }
     }
 
     const success = await enablePushNotificationSound();
-    setEnabled(success || isPushSoundEnabled());
+    setSessionUnlocked(success || isPushSoundUnlockedInSession());
     setPermission(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
     setIsSubmitting(false);
   };
 
   if (!shouldShowPrompt) return null;
 
-  const title = permission === "granted" ? "Enable push sound" : "Enable notifications";
-  const description =
-    permission === "granted"
-      ? "Click once to allow notification sound in this browser."
-      : "Allow browser notifications first, then sound will be enabled automatically.";
-  const buttonLabel =
-    permission === "granted"
-      ? "Enable Sound"
-      : "Allow Notifications";
+  const needsNotifPerm = permission !== "granted" && permission !== "denied" && permission !== "unsupported";
+  const title = needsNotifPerm ? "Enable order alerts & ring" : "Tap to enable order ring";
+  const description = needsNotifPerm
+    ? "Allow notifications & sound so new orders ring even when locked or in background."
+    : "Tap once to unlock loud order ringtone in this browser session.";
+  const buttonLabel = needsNotifPerm ? "Allow Ring & Alerts" : "Enable Ring Sound";
 
   return (
-    <div className="fixed bottom-4 right-4 z-[100] hidden max-w-[calc(100vw-2rem)] md:block">
+    <div className="fixed bottom-20 right-4 z-[100] max-w-[calc(100vw-2rem)] md:bottom-4">
       <div className="rounded-2xl border border-amber-200 bg-white/95 p-3 shadow-lg backdrop-blur">
         <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
           <BellRing className="h-4 w-4 text-amber-600" />

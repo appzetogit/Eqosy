@@ -198,9 +198,27 @@ async function playSynthNotificationBeep() {
   return true;
 }
 
+export async function getPushServiceWorkerRegistration() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
+  try {
+    const scoped = await navigator.serviceWorker.getRegistration("/firebase-cloud-messaging-push-scope");
+    if (scoped) return scoped;
+    const all = await navigator.serviceWorker.getRegistrations();
+    const fcmSw = all.find((r) => (r.active || r.waiting || r.installing)?.scriptURL?.includes("firebase-messaging-sw.js"));
+    if (fcmSw) return fcmSw;
+    return await navigator.serviceWorker.getRegistration();
+  } catch {
+    return null;
+  }
+}
+
 export function isPushSoundEnabled() {
   if (typeof window === "undefined") return false;
-  return localStorage.getItem(pushSoundEnabledStorageKey) === "true";
+  return pushSoundUnlocked || localStorage.getItem(pushSoundEnabledStorageKey) === "true";
+}
+
+export function isPushSoundUnlockedInSession() {
+  return Boolean(pushSoundUnlocked);
 }
 
 async function triggerWebViewNativeNotification(payload = {}) {
@@ -442,16 +460,14 @@ async function playPushSound(payload = {}) {
       return;
     }
 
-    if (!pushSoundUnlocked) {
-      pushDebugWarn(PUSH_DEBUG_PREFIX, "Push sound blocked because sound is not enabled/unlocked");
-      return;
-    }
-
     const players = createPushPlaybackAudio();
     for (const audio of players) {
       try {
         audio.currentTime = 0;
         await audio.play();
+        pushSoundUnlocked = true;
+        localStorage.setItem(pushSoundEnabledStorageKey, "true");
+        window.dispatchEvent(new CustomEvent("push-sound-enabled"));
         pushDebugLog(PUSH_DEBUG_PREFIX, "Audio playback succeeded", { source: audio.src });
         return;
       } catch (error) {
@@ -463,7 +479,16 @@ async function playPushSound(payload = {}) {
       }
     }
 
-    await playSynthNotificationBeep();
+    try {
+      const played = await playSynthNotificationBeep();
+      if (played) return;
+    } catch {
+      // Blocked by browser autoplay policy until user taps.
+    }
+
+    if (!pushSoundUnlocked && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("push-sound-blocked"));
+    }
   } catch (error) {
     pushDebugWarn(PUSH_DEBUG_PREFIX, "playPushSound failed", { error: error?.message || error });
   }
@@ -475,6 +500,10 @@ function setupPushSoundUnlock() {
   const unlock = async () => {
     let audio = null;
     try {
+      const ctx = getAudioContext();
+      if (ctx && ctx.state === "suspended") {
+        await ctx.resume().catch(() => {});
+      }
       audio = ensurePushSoundAudio();
       if (!audio) return;
       pushDebugLog(PUSH_DEBUG_PREFIX, "Attempting passive push sound unlock");
@@ -498,14 +527,16 @@ function setupPushSoundUnlock() {
 
     if (pushSoundUnlocked) {
       window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("keydown", unlock);
       window.removeEventListener("touchstart", unlock);
+      window.removeEventListener("click", unlock);
+      window.removeEventListener("keydown", unlock);
     }
   };
 
   window.addEventListener("pointerdown", unlock, { passive: true });
-  window.addEventListener("keydown", unlock, { passive: true });
   window.addEventListener("touchstart", unlock, { passive: true });
+  window.addEventListener("click", unlock, { passive: true });
+  window.addEventListener("keydown", unlock, { passive: true });
 }
 
 export async function enablePushNotificationSound() {
@@ -735,7 +766,7 @@ function showForegroundNotification(payload = {}) {
           });
           // Use service worker to show native system notification to ensure it bypasses focus checks
           if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistration().then(registration => {
+            getPushServiceWorkerRegistration().then(registration => {
               if (registration) {
                 registration.showNotification(title, {
                   body,
@@ -931,10 +962,8 @@ export function initPushNotificationClient() {
     soundEnabled: isPushSoundEnabled(),
   });
 
-  if (isPushSoundEnabled()) {
-    pushSoundUnlocked = true;
-  }
-
+  // Always attach gesture unlock listeners for the current browser session:
+  // browsers reset autoplay permission on every reload regardless of localStorage.
   setupPushSoundUnlock();
   attachServiceWorkerMessageListener();
 }
@@ -1004,7 +1033,10 @@ export async function registerWebPushForCurrentModule(pathname = window.location
       const supported = await isSupported().catch(() => false);
       if (!supported) return;
 
-      const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+      // Use Firebase's dedicated scope so VitePWA (/sw.js on '/') never overwrites firebase-messaging-sw.js.
+      const registration = await navigator.serviceWorker.register("/firebase-messaging-sw.js", {
+        scope: "/firebase-cloud-messaging-push-scope",
+      });
       pushDebugLog(PUSH_DEBUG_PREFIX, "Service worker registered for push", {
         scope: registration.scope,
         moduleName,

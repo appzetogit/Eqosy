@@ -6,6 +6,7 @@ import {
 } from "../../../../core/notifications/firebase.service.js";
 import { getIO, rooms, resolveRoomOwnerId } from '../../../../config/socket.js';
 import { addOrderJob } from '../../../../queues/producers/order.producer.js';
+import { scheduleRestaurantRingRepeat } from './orderRingStop.service.js';
 
 export function enqueueOrderEvent(action, payload = {}) {
   try {
@@ -480,10 +481,16 @@ export async function notifyRestaurantNewOrder(orderDoc) {
           orderId: orderDoc._id.toString(),
           orderMongoId: orderDoc._id?.toString?.() || "",
           restaurantId: targetRestaurantId,
-          link: `/restaurant/orders/${orderDoc._id?.toString?.() || ""}`,
+          link: `/food/restaurant/orders/${orderDoc._id?.toString?.() || ""}`,
         },
       },
     );
+
+    scheduleRestaurantRingRepeat({
+      orderId: orderDoc._id?.toString?.() || "",
+      orderLabel: orderDoc.order_id || orderDoc._id?.toString?.() || "",
+      restaurantId: targetRestaurantId,
+    });
   } catch (notifyErr) {
     logger.warn(`notifyRestaurantNewOrder failed: ${notifyErr?.message || notifyErr}`);
   }
