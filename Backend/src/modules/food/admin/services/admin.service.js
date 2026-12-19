@@ -8,6 +8,7 @@ import { FoodRestaurantChangeRequest } from '../../restaurant/models/restaurantC
 import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
 import { DeliverySupportTicket } from '../../delivery/models/supportTicket.model.js';
 import { FoodZone } from '../models/zone.model.js';
+import { isValidTimeString, withOrderingState } from '../../utils/zoneOrderingSchedule.js';
 import { FoodCategory, categorySectionFilter, normalizeCategorySection } from '../models/category.model.js';
 import { FoodItem } from '../models/food.model.js';
 import { FoodOffer } from '../models/offer.model.js';
@@ -5751,6 +5752,41 @@ export async function setZoneOrdering(id, body = {}, adminContext = null) {
         : null;
     await zone.save();
     return { zone: zone.toObject() };
+}
+
+/**
+ * Set the daily auto open/close ordering schedule for one zone.
+ * body: { enabled: boolean, openTime: "HH:mm", closeTime: "HH:mm" }
+ */
+export async function setZoneOrderingSchedule(id, body = {}, adminContext = null) {
+    if (!mongoose.Types.ObjectId.isValid(id)) return { error: 'Invalid zone id' };
+
+    if (adminContext && !isSuperAdminLike(adminContext)) {
+        const allowed = normalizeObjectIdList(adminContext.food_zone_ids || adminContext.zone_ids || []).map(String);
+        if (!allowed.includes(String(id))) return { error: 'You do not have access to this zone', status: 403 };
+    }
+
+    const enabled = body.enabled === true || body.enabled === 'true' || body.enabled === 1;
+    const openTime = String(body.openTime || '').trim();
+    const closeTime = String(body.closeTime || '').trim();
+    if (enabled) {
+        if (!isValidTimeString(openTime) || !isValidTimeString(closeTime)) {
+            return { error: 'Opening and closing time must be in HH:mm format' };
+        }
+        if (openTime === closeTime) return { error: 'Opening and closing time cannot be the same' };
+    }
+
+    const zone = await FoodZone.findById(id);
+    if (!zone) return null;
+
+    zone.orderingSchedule = {
+        enabled,
+        openTime: isValidTimeString(openTime) ? openTime : zone.orderingSchedule?.openTime || '09:00',
+        closeTime: isValidTimeString(closeTime) ? closeTime : zone.orderingSchedule?.closeTime || '23:00',
+        timezone: zone.orderingSchedule?.timezone || 'Asia/Kolkata'
+    };
+    await zone.save();
+    return { zone: withOrderingState(zone.toObject()) };
 }
 
 export async function deleteZone(id) {

@@ -684,8 +684,10 @@ function CartInner() {
 
   // Admin paused new orders for this zone (e.g. heavy rain). Message is rendered as page text/toast,
   // so the site's Google Translate shows it in the customer's selected language.
-  const isOrderingPaused = Boolean(cartZone?.orderingPaused)
+  // Blocked = manual pause OR outside the zone's daily open/close schedule (computed by the server).
+  const isOrderingPaused = Boolean(cartZone?.orderingBlocked ?? cartZone?.orderingPaused)
   const orderingPausedMessage =
+    cartZone?.orderingBlockedMessage ||
     cartZone?.orderingPausedMessage ||
     "We are not taking orders in your area right now. Please try again later."
 

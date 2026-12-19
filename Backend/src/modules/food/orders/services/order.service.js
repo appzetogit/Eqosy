@@ -8,6 +8,7 @@ import { FoodUser } from '../../../../core/users/user.model.js';
 import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
 import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
 import { FoodZone } from '../../admin/models/zone.model.js';
+import { getZoneOrderingState } from '../../utils/zoneOrderingSchedule.js';
 import { ValidationError, ForbiddenError, NotFoundError } from '../../../../core/auth/errors.js';
 import { buildPaginationOptions, buildPaginatedResult } from '../../../../utils/helpers.js';
 import { isSuperAdminLike, normalizeObjectIdList } from '../../../../core/admin/adminHierarchy.service.js';
@@ -150,10 +151,12 @@ export async function createOrder(userId, dto) {
         restaurant
       ) || restaurant.zoneId;
       if (pauseZoneId && mongoose.Types.ObjectId.isValid(String(pauseZoneId))) {
-        const pausedZone = await FoodZone.findById(pauseZoneId).select("orderingPaused orderingPausedMessage").lean();
-        if (pausedZone?.orderingPaused) {
+        const pausedZone = await FoodZone.findById(pauseZoneId).select("orderingPaused orderingPausedMessage orderingSchedule").lean();
+        // Manual pause overrides the daily schedule.
+        const orderingState = getZoneOrderingState(pausedZone);
+        if (orderingState.blocked) {
           throw new ValidationError(
-            pausedZone.orderingPausedMessage ||
+            orderingState.message ||
               "We are not taking orders in your area right now. Please try again later."
           );
         }

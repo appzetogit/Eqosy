@@ -1,4 +1,5 @@
 import { FoodZone } from '../../admin/models/zone.model.js';
+import { withOrderingState } from '../../utils/zoneOrderingSchedule.js';
 import { getDemoBypass } from '../../admin/services/demoMode.service.js';
 
 const toFinite = (v) => {
@@ -38,7 +39,7 @@ export const detectZonePublicController = async (req, res, next) => {
             return res.status(200).json({
                 success: true,
                 message: 'Zone detected',
-                data: { status: 'IN_SERVICE', zoneId: bypass.zone._id, zone: bypass.zone }
+                data: { status: 'IN_SERVICE', zoneId: bypass.zone._id, zone: withOrderingState(bypass.zone) }
             });
         }
 
@@ -50,7 +51,7 @@ export const detectZonePublicController = async (req, res, next) => {
                 return res.status(200).json({
                     success: true,
                     message: 'Zone detected',
-                    data: { status: 'IN_SERVICE', zoneId: zone._id, zone }
+                    data: { status: 'IN_SERVICE', zoneId: zone._id, zone: withOrderingState(zone) }
                 });
             }
         }
@@ -69,14 +70,14 @@ export const detectZonePublicController = async (req, res, next) => {
 export const listZonesPublicController = async (_req, res, next) => {
     try {
         const zones = await FoodZone.find({ isActive: true })
-            .select('name zoneName serviceLocation country unit isActive coordinates createdAt orderingPaused orderingPausedMessage')
+            .select('name zoneName serviceLocation country unit isActive coordinates createdAt orderingPaused orderingPausedMessage orderingSchedule')
             .sort({ createdAt: 1 })
             .lean();
 
         return res.status(200).json({
             success: true,
             message: 'Zones fetched successfully',
-            data: { zones }
+            data: { zones: zones.map((z) => withOrderingState(z)) }
         });
     } catch (error) {
         next(error);

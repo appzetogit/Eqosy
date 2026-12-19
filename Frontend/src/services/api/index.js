@@ -729,6 +729,10 @@ export const adminAPI = {
     apiClient.patch(`/food/admin/zones/${zoneId}/ordering`, body, {
       contextModule: "admin",
     }),
+  setZoneOrderingSchedule: (zoneId, body = {}) =>
+    apiClient.patch(`/food/admin/zones/${zoneId}/ordering-schedule`, body, {
+      contextModule: "admin",
+    }),
   /** Restaurant report (admin). */
   getRestaurantReport: (params = {}) =>
     apiClient.get("/food/admin/reports/restaurants", {

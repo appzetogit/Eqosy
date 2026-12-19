@@ -300,6 +300,7 @@ router.get('/zones', requireFoodResourceAccess('zones', 'zones'), adminControlle
 router.get('/zones/:id', requireFoodResourceAccess('zones', 'zones'), adminController.getZoneById);
 router.post('/zones', requireFoodResourceAccess('zones', 'zones'), adminController.createZone);
 router.patch('/zones/:id/ordering', requireFoodResourceAccess('zones', 'zones'), adminController.setZoneOrdering);
+router.patch('/zones/:id/ordering-schedule', requireFoodResourceAccess('zones', 'zones'), adminController.setZoneOrderingSchedule);
 router.patch('/zones/:id', requireFoodResourceAccess('zones', 'zones'), adminController.updateZone);
 router.delete('/zones/:id', requireFoodResourceAccess('zones', 'zones'), adminController.deleteZone);
 

@@ -64,7 +64,14 @@ const zoneSchema = new mongoose.Schema(
             default: ''
         },
         orderingPausedAt: { type: Date, default: null },
-        orderingPausedBy: { type: mongoose.Schema.Types.ObjectId, default: null }
+        orderingPausedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+        /** Daily auto open/close for ordering. A manual pause (orderingPaused) always overrides this. */
+        orderingSchedule: {
+            enabled: { type: Boolean, default: false },
+            openTime: { type: String, default: '09:00' },
+            closeTime: { type: String, default: '23:00' },
+            timezone: { type: String, default: 'Asia/Kolkata' }
+        }
     },
     {
         collection: 'food_zones',
