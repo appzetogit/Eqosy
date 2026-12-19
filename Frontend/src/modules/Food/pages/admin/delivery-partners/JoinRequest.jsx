@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from "react"
 import { Search, Filter, Eye, Check, X, Package, ArrowUpDown, FileText, FileSpreadsheet, Loader2, Download, ExternalLink, Calendar, MapPin, CreditCard, User, Mail, Phone, Bike, FileCheck } from "lucide-react"
 import { adminAPI } from "@food/api"
 import { toast } from "sonner"
+import DocumentPreviewModal from "@food/components/admin/deliveryman/DocumentPreviewModal"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@food/components/ui/dialog"
 import { exportJoinRequestsToExcel, exportJoinRequestsToPDF } from "@food/components/admin/deliveryman/joinRequestExportUtils"
 const debugLog = (...args) => {}
@@ -20,6 +21,7 @@ export default function JoinRequest() {
   const [isViewOpen, setIsViewOpen] = useState(false)
   const [selectedRequest, setSelectedRequest] = useState(null)
   const [viewDetails, setViewDetails] = useState(null)
+  const [previewDoc, setPreviewDoc] = useState(null)
   const [processing, setProcessing] = useState(false)
   const [rejectionReason, setRejectionReason] = useState("")
   const [filters, setFilters] = useState({
@@ -226,6 +228,7 @@ export default function JoinRequest() {
 
   return (
     <div className="p-4 lg:p-6 bg-slate-50 min-h-screen">
+      <DocumentPreviewModal url={previewDoc?.url} title={previewDoc?.title} onClose={() => setPreviewDoc(null)} />
       <div className="max-w-7xl mx-auto">
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
           <div className="flex items-center gap-3 mb-4">
@@ -574,7 +577,7 @@ export default function JoinRequest() {
 
       {/* View Details Dialog */}
       <Dialog open={isViewOpen} onOpenChange={setIsViewOpen}>
-        <DialogContent className="max-w-3xl bg-white p-0 opacity-0 data-[state=open]:opacity-100 data-[state=closed]:opacity-0 transition-opacity duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:scale-100 data-[state=closed]:scale-100 max-h-[85vh] overflow-y-auto">
+        <DialogContent onInteractOutside={(e) => { if (previewDoc) e.preventDefault() }} onEscapeKeyDown={(e) => { if (previewDoc) e.preventDefault() }} className="max-w-3xl bg-white p-0 opacity-0 data-[state=open]:opacity-100 data-[state=closed]:opacity-0 transition-opacity duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:scale-100 data-[state=closed]:scale-100 max-h-[85vh] overflow-y-auto">
           <DialogHeader className="px-6 pt-6 pb-4 border-b border-slate-200">
             <DialogTitle className="text-xl font-bold text-slate-900">Delivery Partner Details</DialogTitle>
           </DialogHeader>
@@ -763,14 +766,9 @@ export default function JoinRequest() {
                               <p className="text-sm text-slate-700 mb-1">Number: {viewDetails.documents.aadhar.number}</p>
                             )}
                             {viewDetails.documents.aadhar.document && (
-                              <a 
-                                href={viewDetails.documents.aadhar.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.aadhar.document, title: "Aadhar Card" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -785,14 +783,9 @@ export default function JoinRequest() {
                               <p className="text-sm text-slate-700 mb-1">Number: {viewDetails.documents.pan.number}</p>
                             )}
                             {viewDetails.documents.pan.document && (
-                              <a 
-                                href={viewDetails.documents.pan.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.pan.document, title: "PAN Card" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -812,14 +805,9 @@ export default function JoinRequest() {
                               </p>
                             )}
                             {viewDetails.documents.drivingLicense.document && (
-                              <a 
-                                href={viewDetails.documents.drivingLicense.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.drivingLicense.document, title: "Driving License" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -834,14 +822,9 @@ export default function JoinRequest() {
                               <p className="text-sm text-slate-700 mb-1">Number: {viewDetails.documents.vehicleRC.number}</p>
                             )}
                             {viewDetails.documents.vehicleRC.document && (
-                              <a 
-                                href={viewDetails.documents.vehicleRC.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.vehicleRC.document, title: "Vehicle RC" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
