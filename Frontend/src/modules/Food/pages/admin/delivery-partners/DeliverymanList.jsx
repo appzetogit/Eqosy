@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { exportDeliverymenToExcel, exportDeliverymenToPDF } from "@food/components/admin/deliveryman/deliverymanExportUtils"
 import DriverLiveLocationModal from "@food/components/admin/deliveryman/DriverLiveLocationModal"
 import { toast } from "sonner"
+import DocumentPreviewModal from "@food/components/admin/deliveryman/DocumentPreviewModal"
 const debugError = () => {}
 
 
@@ -28,7 +29,7 @@ const formatSelfieDate = (value) => {
   }
 }
 
-function LatestSelfieCell({ name, imageUrl, capturedAt }) {
+function LatestSelfieCell({ name, imageUrl, capturedAt, onPreview }) {
   const [broken, setBroken] = useState(false)
   const url = String(imageUrl || "").trim()
   const hasImage = Boolean(url) && !broken
@@ -52,7 +53,7 @@ function LatestSelfieCell({ name, imageUrl, capturedAt }) {
   return (
     <button
       type="button"
-      onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+      onClick={() => onPreview?.({ url, title: `${name || "Delivery partner"} - Latest selfie` })}
       className="group flex items-center gap-3 rounded-xl p-1 -m-1 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30"
       title="View latest selfie in full size"
     >
@@ -87,6 +88,7 @@ export default function DeliverymanList() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isViewOpen, setIsViewOpen] = useState(false)
   const [viewDetails, setViewDetails] = useState(null)
+  const [previewDoc, setPreviewDoc] = useState(null)
   const [editingDeliveryId, setEditingDeliveryId] = useState(null)
   const [editValues, setEditValues] = useState({ pocketBalance: "", cashInHand: "" })
   const [savingDeliveryId, setSavingDeliveryId] = useState(null)
@@ -589,6 +591,7 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
 
   return (
     <div className="p-4 lg:p-6 bg-slate-50 min-h-screen">
+      <DocumentPreviewModal url={previewDoc?.url} title={previewDoc?.title} onClose={() => setPreviewDoc(null)} />
       <div className="max-w-7xl mx-auto">
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
@@ -1071,6 +1074,7 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                         {visibleColumns.latestImage && (
                           <td className="px-6 py-4 align-middle">
                             <LatestSelfieCell
+                              onPreview={setPreviewDoc}
                               name={dm.name}
                               imageUrl={dm.latestSelfieImage || dm.onlineSelfie?.imageUrl}
                               capturedAt={dm.latestSelfieCapturedAt || dm.onlineSelfie?.capturedAt}
@@ -1149,7 +1153,7 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
 
       {/* View Details Dialog */}
       <Dialog open={isViewOpen} onOpenChange={setIsViewOpen}>
-        <DialogContent className="max-w-3xl bg-white p-0 opacity-0 data-[state=open]:opacity-100 data-[state=closed]:opacity-0 transition-opacity duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:scale-100 data-[state=closed]:scale-100 max-h-[85vh] overflow-y-auto">
+        <DialogContent onInteractOutside={(e) => { if (previewDoc) e.preventDefault() }} onEscapeKeyDown={(e) => { if (previewDoc) e.preventDefault() }} className="max-w-3xl bg-white p-0 opacity-0 data-[state=open]:opacity-100 data-[state=closed]:opacity-0 transition-opacity duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:scale-100 data-[state=closed]:scale-100 max-h-[85vh] overflow-y-auto">
           <DialogHeader className="px-6 pt-6 pb-4 border-b border-slate-200">
             <DialogTitle className="text-xl font-bold text-slate-900">Delivery Partner Details</DialogTitle>
           </DialogHeader>
@@ -1402,14 +1406,9 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                               <p className="text-sm text-slate-700 mb-1">Number: {viewDetails.documents.aadhar.number}</p>
                             )}
                             {viewDetails.documents.aadhar.document && (
-                              <a 
-                                href={viewDetails.documents.aadhar.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.aadhar.document, title: "Aadhar Card" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1424,14 +1423,9 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                               <p className="text-sm text-slate-700 mb-1">Number: {viewDetails.documents.pan.number}</p>
                             )}
                             {viewDetails.documents.pan.document && (
-                              <a 
-                                href={viewDetails.documents.pan.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.pan.document, title: "PAN Card" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1451,14 +1445,9 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                               </p>
                             )}
                             {viewDetails.documents.drivingLicense.document && (
-                              <a 
-                                href={viewDetails.documents.drivingLicense.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.drivingLicense.document, title: "Driving License" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1473,14 +1462,9 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                               <p className="text-sm text-slate-700 mb-1">Number: {viewDetails.documents.vehicleRC.number}</p>
                             )}
                             {viewDetails.documents.vehicleRC.document && (
-                              <a 
-                                href={viewDetails.documents.vehicleRC.document} 
-                                target="_blank" 
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-                              >
+                              <button type="button" onClick={() => setPreviewDoc({ url: viewDetails.documents.vehicleRC.document, title: "Vehicle RC" })} className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700">
                                 <ExternalLink className="w-3 h-3" /> View Document
-                              </a>
+                              </button>
                             )}
                           </div>
                         </div>
