@@ -489,7 +489,7 @@ export const useDeliveryNotifications = (options = {}) => {
             requireInteraction: true,
             silent: false,
             vibrate: [200, 100, 200, 100, 300],
-            icon: '/eqosy-logo.png',
+            icon: '/eqosy-delivery-logo.png',
             data: notificationOptions.data,
           });
           return;
@@ -501,7 +501,7 @@ export const useDeliveryNotifications = (options = {}) => {
         tag: notificationOptions.tag,
         requireInteraction: true,
         silent: false,
-        icon: '/eqosy-logo.png',
+        icon: '/eqosy-delivery-logo.png',
         data: notificationOptions.data,
       });
     } catch (error) {

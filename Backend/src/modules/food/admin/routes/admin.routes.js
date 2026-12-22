@@ -235,6 +235,9 @@ router.get('/business-settings/public', businessSettingsController.getBusinessSe
 router.get('/business-settings', requireFoodResourceAccess('settings', 'settings'), businessSettingsController.getBusinessSettings);
 router.patch('/business-settings', requireFoodResourceAccess('settings', 'settings'), upload.fields([
     { name: 'logo', maxCount: 1 },
+    { name: 'logo_restaurant', maxCount: 1 },
+    { name: 'logo_delivery', maxCount: 1 },
+    { name: 'logo_taxiDriver', maxCount: 1 },
     { name: 'favicon', maxCount: 1 }
 ]), businessSettingsController.updateBusinessSettings);
 

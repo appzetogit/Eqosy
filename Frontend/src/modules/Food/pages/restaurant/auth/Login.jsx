@@ -4,12 +4,14 @@ import { Store } from "lucide-react"
 import { restaurantAPI } from "@food/api"
 import OnboardingSupportButton from "@food/components/restaurant/OnboardingSupportButton"
 import { useCompanyName } from "@food/hooks/useCompanyName"
-import logoImg from "@food/assets/eqosy-logo.png"
+import { useAppLogo } from "@food/utils/appLogo"
+
 import FloatingAuthLayout, { AUTH_THEMES, AuthButton, AuthError, AuthPhoneField } from "@/shared/components/auth/FloatingAuthLayout"
 
 const DEFAULT_COUNTRY_CODE = "+91"
 
 export default function RestaurantLogin() {
+  const logoImg = useAppLogo("restaurant")
   const companyName = useCompanyName()
   const navigate = useNavigate()
   const phoneInputRef = useRef(null)

@@ -5,6 +5,7 @@ import { restaurantAPI } from "@food/api"
 import { getCachedSettings, loadBusinessSettings } from "@food/utils/businessSettings"
 import useNotificationInbox from "@food/hooks/useNotificationInbox"
 import { createPortal } from "react-dom"
+import { useAppLogo } from "@food/utils/appLogo"
 
 const debugLog = (...args) => {}
 const debugWarn = (...args) => {}
@@ -35,7 +36,7 @@ export default function RestaurantNavbar({
   const [restaurantData, setRestaurantData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [companyName, setCompanyName] = useState("")
-  const [logoUrl, setLogoUrl] = useState(null)
+  const logoUrl = useAppLogo("restaurant")
   const { unreadCount } = useNotificationInbox("restaurant", NAVBAR_INBOX_OPTIONS)
   const [showReviewsModal, setShowReviewsModal] = useState(false)
   const [reviewsData, setReviewsData] = useState({ rating: 0, totalRatings: 0, reviews: [] })
@@ -47,12 +48,10 @@ export default function RestaurantNavbar({
       const cached = getCachedSettings()
       if (cached) {
         if (cached.companyName) setCompanyName(cached.companyName)
-        if (cached.logo?.url) setLogoUrl(cached.logo.url)
       } else {
         const settings = await loadBusinessSettings()
         if (settings) {
           if (settings.companyName) setCompanyName(settings.companyName)
-          if (settings.logo?.url) setLogoUrl(settings.logo.url)
         }
       }
     }
@@ -62,7 +61,6 @@ export default function RestaurantNavbar({
       const cached = getCachedSettings()
       if (cached) {
         if (cached.companyName) setCompanyName(cached.companyName)
-        if (cached.logo?.url) setLogoUrl(cached.logo.url)
       }
     }
     window.addEventListener('businessSettingsUpdated', handleSettingsUpdate)

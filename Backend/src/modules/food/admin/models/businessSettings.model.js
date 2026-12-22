@@ -20,6 +20,8 @@ const businessSettingsSchema = new mongoose.Schema(
             url: { type: String, default: '' },
             publicId: { type: String, default: '' }
         },
+        // Per-app logos: { restaurant|delivery|taxiDriver: { url, publicId } }. Empty = app uses its bundled default.
+        appLogos: { type: mongoose.Schema.Types.Mixed, default: {} },
         themeColor: { type: String, default: '' },
         landingThemeColor: { type: String, default: '' },
         sidebarTextColor: { type: String, default: '' },

@@ -24,7 +24,8 @@ import {
 import { useSettings } from '../../../shared/context/SettingsContext';
 import DriverBottomNav from '../../shared/components/DriverBottomNav';
 import { clearDriverAuthState, getOwnerFleetDashboard } from '../services/registrationService';
-import eqosyLogo from '@food/assets/eqosy-logo.png';
+import { useAppLogo } from "@food/utils/appLogo"
+
 
 const ROUTE = '/taxi/owner';
 
@@ -80,6 +81,7 @@ const SectionCard = ({ icon: Icon, title, hint, tone = 'indigo', badge, onClick 
 );
 
 const OwnerHome = () => {
+  const eqosyLogo = useAppLogo("taxiDriver")
   const navigate = useNavigate();
   const { settings } = useSettings();
   const [dashboard, setDashboard] = useState(null);
@@ -230,7 +232,7 @@ const OwnerHome = () => {
         <header className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <img
-              src={settings.general?.logo || settings.customization?.logo || eqosyLogo}
+              src={eqosyLogo}
               alt={appName}
               className="h-11 w-11 rounded-2xl bg-white object-contain p-1 shadow-sm"
               onError={(e) => {

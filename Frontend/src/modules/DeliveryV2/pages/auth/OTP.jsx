@@ -7,9 +7,11 @@ import { deliveryAPI } from "@food/api"
 import { setAuthData as storeAuthData } from "@food/utils/auth"
 import { useCompanyName } from "@food/hooks/useCompanyName"
 import { motion, AnimatePresence } from "framer-motion"
-import logoImg from "@food/assets/eqosy-logo.png"
+import { useAppLogo } from "@food/utils/appLogo"
+
 
 export default function DeliveryOTP() {
+  const logoImg = useAppLogo("delivery")
   const companyName = useCompanyName()
   const navigate = useNavigate()
   const [otp, setOtp] = useState(["", "", "", ""])
@@ -245,7 +247,7 @@ export default function DeliveryOTP() {
           className="relative z-10 flex flex-col items-center gap-4 px-6 text-center"
         >
           <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center border-2 border-white/25 shadow-xl mb-2 overflow-hidden">
-            <img src={logoImg} alt={`${companyName} logo`} className="w-full h-full object-cover scale-110" />
+            <img src={logoImg} alt={`${companyName} logo`} className="w-full h-full object-cover" />
           </div>
           <div className="space-y-1 text-center">
             <h1 className="font-black text-2xl tracking-tight uppercase leading-none mb-1">

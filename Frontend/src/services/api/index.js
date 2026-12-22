@@ -1135,6 +1135,9 @@ export const adminAPI = {
     // Add files
     if (files.logo) formData.append("logo", files.logo);
     if (files.favicon) formData.append("favicon", files.favicon);
+    for (const key of ["restaurant", "delivery", "taxiDriver"]) {
+      if (files[`logo_${key}`]) formData.append(`logo_${key}`, files[`logo_${key}`]);
+    }
 
     return apiClient.patch(API_ENDPOINTS.ADMIN.BUSINESS_SETTINGS, formData, {
       headers: { "Content-Type": "multipart/form-data" },

@@ -434,7 +434,7 @@ const showRideRequestSystemNotification = (request) => {
     try {
         const notification = new Notification(request.title || 'New ride request', {
             body: `${request.pickup}\n${request.fare} - ${request.payment}`,
-            icon: '/eqosy-logo.png',
+            icon: '/eqosy-captain-logo.png',
             tag: `ride-request-${request.rideId}`,
             requireInteraction: true,
         });

@@ -89,8 +89,23 @@ const RedirectToTaxiOwner = () => {
 const LandingPage = lazyWithRetry(() => import('../modules/Taxi/modules/shared/pages/LandingPage'))
 const AdminRouter = lazyWithRetry(() => import('../modules/Food/components/admin/AdminRouter'))
 
+const isNativeAppShell = () => {
+  if (typeof window === 'undefined') return false
+  const protocol = String(window.location?.protocol || '').toLowerCase()
+  const userAgent = String(window.navigator?.userAgent || '').toLowerCase()
+  return (
+    Boolean(window.flutter_inappwebview) ||
+    Boolean(window.ReactNativeWebView) ||
+    protocol === 'file:' ||
+    userAgent.includes(' wv') ||
+    userAgent.includes('; wv')
+  )
+}
+
 const RootLandingOrAppRedirect = () => {
-  const home = resolveCurrentAppHomeRoute('/')
+  // Website visitors (eqosy.com in a browser) always get the landing page.
+  // Only the installed native app shells skip it and resume into their panel.
+  const home = isNativeAppShell() ? resolveCurrentAppHomeRoute('/') : '/'
   if (home && home !== '/') {
     return <Navigate to={home} replace />
   }

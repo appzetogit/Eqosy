@@ -5,9 +5,11 @@ import { Button } from "@food/components/ui/button"
 import { restaurantAPI } from "@food/api"
 import { useCompanyName } from "@food/hooks/useCompanyName"
 import { motion, AnimatePresence } from "framer-motion"
-import logoImg from "@food/assets/eqosy-logo.png"
+import { useAppLogo } from "@food/utils/appLogo"
+
 
 export default function RestaurantForgotPassword() {
+  const logoImg = useAppLogo("restaurant")
   const navigate = useNavigate()
   const [step, setStep] = useState(1) // 1: email, 2: OTP, 3: new password
   const [email, setEmail] = useState("")
@@ -257,7 +259,7 @@ export default function RestaurantForgotPassword() {
           className="relative z-10 flex flex-col items-center gap-4"
         >
           <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center shadow-xl border-2 border-white/25 overflow-hidden">
-            <img src={logoImg} alt={`${companyName} logo`} className="w-full h-full object-cover scale-110" />
+            <img src={logoImg} alt={`${companyName} logo`} className="w-full h-full object-cover" />
           </div>
           <div className="text-center text-white">
             <h1 className="font-black text-2xl tracking-tight leading-none mb-1">

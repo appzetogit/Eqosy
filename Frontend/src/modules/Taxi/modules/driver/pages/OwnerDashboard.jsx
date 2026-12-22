@@ -54,6 +54,7 @@ import { useSettings } from '../../../shared/context/SettingsContext';
 import DriverBottomNav from '../../shared/components/DriverBottomNav';
 import { getOwnerFleetDashboard } from '../services/registrationService';
 
+import { useAppLogo } from "@food/utils/appLogo";
 // Format Money Helper
 const money = (value) =>
   `₹${Number(value || 0).toLocaleString('en-IN', {
@@ -281,6 +282,7 @@ const HealthProgressBar = ({ label, percentage, color = '#2563EB', countLabel, i
 };
 
 const OwnerDashboard = () => {
+  const captainLogo = useAppLogo("taxiDriver");
   const navigate = useNavigate();
   const { settings } = useSettings();
   const [dashboard, setDashboard] = useState(null);
@@ -480,12 +482,12 @@ const OwnerDashboard = () => {
           <div className="flex items-center justify-between pb-3 border-b border-blue-300/70">
             <div className="flex items-center gap-2.5">
               <img
-                src={settings.general?.logo || settings.customization?.logo || '/eqosy-logo.png'}
+                src={captainLogo}
                 alt="Eqosy"
                 className="h-10 w-10 object-contain rounded-xl shrink-0"
                 onError={(e) => {
                   e.target.onerror = null;
-                  e.target.src = '/eqosy-logo.png';
+                  e.target.src = '/eqosy-captain-logo.png';
                 }}
               />
               <div>

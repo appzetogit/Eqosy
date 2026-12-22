@@ -16,6 +16,14 @@ export default function BusinessSetup() {
   const [logoFile, setLogoFile] = useState(null);
   const [faviconFile, setFaviconFile] = useState(null);
   const logoInputRef = useRef(null);
+  const APP_LOGO_SLOTS = [
+    { key: "restaurant", label: "Store / Restaurant App Logo" },
+    { key: "delivery", label: "Delivery Partner App Logo" },
+    { key: "taxiDriver", label: "Captain (Taxi Driver) App Logo" },
+  ];
+  const [appLogoPreviews, setAppLogoPreviews] = useState({});
+  const [appLogoFiles, setAppLogoFiles] = useState({});
+  const [removedAppLogos, setRemovedAppLogos] = useState([]);
   const faviconInputRef = useRef(null);
 
   const [formData, setFormData] = useState({
@@ -56,6 +64,13 @@ export default function BusinessSetup() {
         if (settings.logo?.url) {
           setLogoPreview(settings.logo.url);
         }
+        setAppLogoPreviews(
+          Object.fromEntries(
+            Object.entries(settings.appLogos || {}).map(([k, v]) => [k, v?.url]).filter(([, u]) => u)
+          )
+        );
+        setAppLogoFiles({});
+        setRemovedAppLogos([]);
         if (settings.favicon?.url) {
           setFaviconPreview(settings.favicon.url);
         }
@@ -124,6 +139,7 @@ export default function BusinessSetup() {
         state: formData.state.trim(),
         pincode: formData.pincode.trim(),
         region: formData.region,
+        removeAppLogos: removedAppLogos,
       };
 
       // Prepare files
@@ -134,6 +150,9 @@ export default function BusinessSetup() {
       if (faviconFile) {
         files.favicon = faviconFile;
       }
+      Object.entries(appLogoFiles).forEach(([k, f]) => {
+        if (f) files[`logo_${k}`] = f;
+      });
 
       const response = await adminAPI.updateBusinessSettings(dataToSend, files);
       const updatedSettings = response?.data?.data || response?.data;
@@ -147,6 +166,13 @@ export default function BusinessSetup() {
           setLogoPreview(updatedSettings.logo.url);
           setLogoFile(null);
         }
+        setAppLogoPreviews(
+          Object.fromEntries(
+            Object.entries(updatedSettings.appLogos || {}).map(([k, v]) => [k, v?.url]).filter(([, u]) => u)
+          )
+        );
+        setAppLogoFiles({});
+        setRemovedAppLogos([]);
         if (updatedSettings.favicon?.url) {
           setFaviconPreview(updatedSettings.favicon.url);
           setFaviconFile(null);
@@ -474,6 +500,69 @@ export default function BusinessSetup() {
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+
+            {/* Per-app logos */}
+            <div className="mb-4">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">App-wise Logos</label>
+              <p className="text-[11px] text-slate-500 mb-2">
+                Upload a logo for each app. If left empty, the app's default logo is used. The main Logo above is used for the customer app.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {APP_LOGO_SLOTS.map(({ key, label }) => (
+                  <div key={key}>
+                    <span className="block text-xs font-medium text-slate-600 mb-1.5">{label}</span>
+                    <label className="border border-dashed border-slate-300 rounded-lg bg-slate-900 h-28 flex items-center justify-center cursor-pointer hover:opacity-90 transition-opacity relative overflow-hidden">
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/jpg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (!["image/png", "image/jpeg", "image/jpg", "image/webp"].includes(file.type)) {
+                            toast.error("Invalid file type. Please upload PNG, JPG, JPEG, or WEBP.");
+                            return;
+                          }
+                          if (file.size > 5 * 1024 * 1024) {
+                            toast.error("File size exceeds 5MB limit.");
+                            return;
+                          }
+                          setAppLogoFiles((p) => ({ ...p, [key]: file }));
+                          setRemovedAppLogos((p) => p.filter((k) => k !== key));
+                          const reader = new FileReader();
+                          reader.onloadend = () => setAppLogoPreviews((p) => ({ ...p, [key]: reader.result }));
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                      {appLogoPreviews[key] ? (
+                        <>
+                          <img src={appLogoPreviews[key]} alt={label} className="w-full h-full object-contain" />
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setAppLogoPreviews((p) => { const n = { ...p }; delete n[key]; return n; });
+                              setAppLogoFiles((p) => { const n = { ...p }; delete n[key]; return n; });
+                              setRemovedAppLogos((p) => (p.includes(key) ? p : [...p, key]));
+                            }}
+                            className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full hover:bg-red-600 transition-colors"
+                            title="Remove (use default logo)"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </>
+                      ) : (
+                        <div className="text-center">
+                          <Upload className="w-5 h-5 text-slate-400 mx-auto mb-1" />
+                          <p className="text-xs text-slate-400">Using default logo. Click to upload</p>
+                        </div>
+                      )}
+                    </label>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

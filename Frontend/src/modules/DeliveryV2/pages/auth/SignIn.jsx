@@ -4,10 +4,12 @@ import { deliveryAPI } from "@food/api"
 import { clearModuleAuth } from "@food/utils/auth"
 import { useCompanyName } from "@food/hooks/useCompanyName"
 import { Bike } from "lucide-react"
-import logoImg from "@food/assets/eqosy-logo.png"
+import { useAppLogo } from "@food/utils/appLogo"
+
 import FloatingAuthLayout, { AUTH_THEMES, AuthButton, AuthError, AuthPhoneField } from "@/shared/components/auth/FloatingAuthLayout"
 
 export default function DeliverySignIn() {
+  const logoImg = useAppLogo("delivery")
   const companyName = useCompanyName()
   const navigate = useNavigate()
   const phoneInputRef = useRef(null)

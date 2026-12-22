@@ -15,7 +15,9 @@ import { RENTAL_ENABLED } from '../../../../shared/featureFlags';
 import LegalSheetModal from '../../components/LegalSheetModal';
 import FloatingAuthLayout, { AUTH_THEMES, AuthButton, AuthError, AuthPhoneField } from '@/shared/components/auth/FloatingAuthLayout';
 
+import { useAppLogo } from "@food/utils/appLogo";
 const PhoneRegistration = () => {
+    const captainLogo = useAppLogo("taxiDriver");
     const navigate = useNavigate();
     const location = useLocation();
     const { settings } = useSettings();
@@ -209,7 +211,7 @@ const PhoneRegistration = () => {
     };
 
     const theme = AUTH_THEMES.driver;
-    const logoSrc = settings.general?.logo || settings.customization?.logo || '/eqosy-logo.png';
+    const logoSrc = captainLogo;
 
     return (
         <>

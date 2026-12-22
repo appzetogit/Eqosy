@@ -1,6 +1,26 @@
 import { FoodBusinessSettings } from '../models/businessSettings.model.js';
 import { sendResponse } from '../../../../utils/response.js';
-import { uploadImageBufferDetailed } from '../../../../services/cloudinary.service.js';
+
+// Logos/favicons are stored directly in the database as compact data URLs,
+// so saving from the admin panel never depends on Cloudinary or disk storage.
+async function toDbImage(buffer, maxSize) {
+    let out = buffer;
+    let mime = 'image/png';
+    try {
+        const { default: sharp } = await import('sharp');
+        out = await sharp(buffer)
+            .rotate()
+            .resize({ width: maxSize, height: maxSize, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 90 })
+            .toBuffer();
+        mime = 'image/webp';
+    } catch (_) {
+        if (buffer.length > 1024 * 1024) throw new Error('Image is too large to store (max 1MB without compression)');
+    }
+    return { url: `data:${mime};base64,${out.toString('base64')}`, publicId: '' };
+}
+
+const APP_LOGO_KEYS = ['restaurant', 'delivery', 'taxiDriver'];
 
 export async function getBusinessSettings(req, res, next) {
     try {
@@ -95,19 +115,29 @@ export async function updateBusinessSettings(req, res, next) {
         // Handle file uploads
         if (req.files) {
             if (req.files.logo) {
-                const logoResult = await uploadImageBufferDetailed(req.files.logo[0].buffer, 'business/logos');
-                settings.logo = {
-                    url: logoResult.secure_url,
-                    publicId: logoResult.public_id
+                settings.logo = await toDbImage(req.files.logo[0].buffer, 640);
+            }
+            for (const key of APP_LOGO_KEYS) {
+                const file = req.files[`logo_${key}`]?.[0];
+                if (!file) continue;
+                settings.appLogos = {
+                    ...(settings.appLogos || {}),
+                    [key]: await toDbImage(file.buffer, 640)
                 };
+                settings.markModified('appLogos');
             }
             if (req.files.favicon) {
-                const faviconResult = await uploadImageBufferDetailed(req.files.favicon[0].buffer, 'business/favicons');
-                settings.favicon = {
-                    url: faviconResult.secure_url,
-                    publicId: faviconResult.public_id
-                };
+                settings.favicon = await toDbImage(req.files.favicon[0].buffer, 256);
             }
+        }
+
+        if (Array.isArray(data.removeAppLogos) && data.removeAppLogos.length) {
+            const next = { ...(settings.appLogos || {}) };
+            for (const key of data.removeAppLogos) {
+                if (APP_LOGO_KEYS.includes(key)) delete next[key];
+            }
+            settings.appLogos = next;
+            settings.markModified('appLogos');
         }
 
         await settings.save();

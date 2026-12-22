@@ -39,7 +39,8 @@ import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import { clearDriverAuthState, getCurrentDriver, createDriverSupportTicket } from '../services/registrationService';
 import BusDriverBottomNav from '../components/BusDriverBottomNav';
-import eqosyLogo from '@food/assets/eqosy-logo.png';
+import { useAppLogo } from "@food/utils/appLogo"
+
 import {
   createBusDriverReservation,
   getBusDriverBookings,
@@ -320,6 +321,7 @@ const SeatDeck = ({ title, rows, selectedSeatIds, onToggle }) => {
 };
 
 const BusDriverHome = () => {
+  const eqosyLogo = useAppLogo("taxiDriver")
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('overview');
   const [profile, setProfile] = useState(null);

@@ -166,7 +166,7 @@ export const useRestaurantNotifications = () => {
             requireInteraction: true,
             silent: false,
             vibrate: [500, 200, 500, 200, 500, 200, 500],
-            icon: '/eqosy-logo.png',
+            icon: '/eqosy-store-logo.png',
             data: notificationOptions.data,
           });
           return;
@@ -178,7 +178,7 @@ export const useRestaurantNotifications = () => {
         tag: notificationOptions.tag,
         requireInteraction: true,
         silent: false,
-        icon: '/eqosy-logo.png',
+        icon: '/eqosy-store-logo.png',
         data: notificationOptions.data,
       });
       notif.onclick = (event) => {
