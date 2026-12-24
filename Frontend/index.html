@@ -10,7 +10,23 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Eqosy" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="manifest" href="/manifest.webmanifest" id="app-manifest" />
+    <script>
+      // Admin panel installs as its own "Eqosy Admin" app that opens /admin.
+      (function () {
+        var p = location.pathname + location.hash;
+        if (/^\/admin(\/|$)/.test(location.pathname) || /^#\/admin(\/|$)/.test(location.hash)) {
+          document.getElementById('app-manifest').setAttribute('href', '/admin.webmanifest');
+          var t = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+          if (t) t.setAttribute('content', 'Eqosy Admin');
+          var i = document.createElement('link');
+          i.rel = 'apple-touch-icon';
+          i.href = '/eqosy-admin-192.png';
+          document.head.appendChild(i);
+          document.title = 'Eqosy Admin';
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">

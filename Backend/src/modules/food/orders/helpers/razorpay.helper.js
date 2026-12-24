@@ -119,6 +119,39 @@ export async function createPaymentLink({
     }
 }
 
+/**
+ * Razorpay UPI QR Code (id starts with "qr_"). Unlike a payment link, scanning it with GPay / PhonePe / Paytm
+ * pays straight inside the UPI app - no browser or Razorpay checkout page in between.
+ * Throws when QR Codes are not enabled on the account (caller falls back to a payment link).
+ */
+export async function createUpiQrCode({ amountPaise, description, orderId, expireInMinutes = 30 }) {
+    const instance = getRazorpayInstance();
+    if (!instance) throw new Error('Razorpay not configured');
+    try {
+        return await instance.qrCode.create({
+            type: 'upi_qr',
+            name: 'Eqosy Delivery',
+            usage: 'single_use',
+            fixed_amount: true,
+            payment_amount: Math.round(amountPaise),
+            description: String(description || `Order ${orderId}`).slice(0, 255),
+            close_by: Math.floor(Date.now() / 1000) + Math.max(3, Number(expireInMinutes) || 30) * 60,
+            notes: { orderId: String(orderId || '') }
+        });
+    } catch (error) {
+        throw new Error(getRazorpayErrorMessage(error));
+    }
+}
+
+export async function fetchRazorpayQrCode(qrId) {
+    const instance = getRazorpayInstance();
+    if (!instance) throw new Error('Razorpay not configured');
+    if (!qrId) throw new Error('qrId is required');
+    return instance.qrCode.fetch(String(qrId)).catch((error) => {
+        throw new Error(getRazorpayErrorMessage(error));
+    });
+}
+
 export function verifyPaymentSignature(orderId, paymentId, signature) {
     if (!KEY_SECRET) return false;
     const body = `${orderId}|${paymentId}`;

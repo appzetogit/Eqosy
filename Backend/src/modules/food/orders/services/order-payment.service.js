@@ -10,7 +10,9 @@ import {
 import { logger } from '../../../../utils/logger.js';
 import {
   createPaymentLink,
+  createUpiQrCode,
   fetchRazorpayPaymentLink,
+  fetchRazorpayQrCode,
   isRazorpayConfigured,
 } from '../helpers/razorpay.helper.js';
 import * as foodTransactionService from './foodTransaction.service.js';
@@ -47,7 +49,17 @@ export async function syncRazorpayQrPayment(orderDoc) {
 
   let link;
   try {
-    link = await fetchRazorpayPaymentLink(paymentLinkId);
+    if (String(paymentLinkId).startsWith('qr_')) {
+      // Razorpay UPI QR code: normalise its state to the payment-link statuses used below.
+      const qr = await fetchRazorpayQrCode(paymentLinkId);
+      const received = Number(qr?.payments_amount_received) || 0;
+      const due = Number(qr?.payment_amount) || 0;
+      const paid = Number(qr?.payments_count_received) > 0 && (!due || received >= due);
+      const closed = String(qr?.status || '').toLowerCase() === 'closed';
+      link = { status: paid ? 'paid' : closed ? 'expired' : 'created' };
+    } else {
+      link = await fetchRazorpayPaymentLink(paymentLinkId);
+    }
     logger.info(`[QrSync] Razorpay link status for ${paymentLinkId}: ${link?.status}`);
   } catch (error) {
     logger.error(
@@ -150,7 +162,9 @@ export async function createCollectQr(
     return {
       shortUrl: existingQr.shortUrl,
       imageUrl: existingQr.shortUrl,
-      qrDataUrl: await QRCode.toDataURL(existingQr.shortUrl, { width: 480, margin: 2, errorCorrectionLevel: 'M' }),
+      qrDataUrl: String(existingQr.paymentLinkId).startsWith('qr_')
+        ? existingQr.shortUrl
+        : await QRCode.toDataURL(existingQr.shortUrl, { width: 480, margin: 2, errorCorrectionLevel: 'M' }),
       amount: amountDue,
       expiresAt: existingQr.expiresAt || null,
       reused: true,
@@ -159,17 +173,43 @@ export async function createCollectQr(
 
   // Prefer the person actually receiving the order; never send placeholder contact details.
   const frontendBase = String(process.env.FRONTEND_URL || '').replace(/\/+$/, '');
-  const link = await createPaymentLink({
-    amountPaise: Math.round(amountDue * 100),
-    currency: 'INR',
-    description: `Order ${order.order_id || order._id.toString()} - pay on delivery`,
-    orderId: order._id.toString(),
-    referenceId: `${order._id.toString()}-${Date.now().toString(36)}`,
-    customerName: customerInfo.name || order.customerName || user.name,
-    customerEmail: customerInfo.email || user.email,
-    customerPhone: customerInfo.phone || order.customerPhone || order.deliveryAddress?.phone || user.phone,
-    callbackUrl: frontendBase && order.shareTrackingId ? `${frontendBase}/food/user/track-shared/${order.shareTrackingId}` : '',
-  });
+  const description = `Order ${order.order_id || order._id.toString()} - pay on delivery`;
+
+  // Preferred: a real UPI QR, so GPay/PhonePe open the payment directly (no browser / Razorpay page).
+  let link;
+  try {
+    const qr = await createUpiQrCode({
+      amountPaise: Math.round(amountDue * 100),
+      description,
+      orderId: order._id.toString(),
+    });
+    if (qr?.id && qr?.image_url) {
+      link = {
+        id: qr.id,
+        short_url: qr.image_url,
+        image_url: qr.image_url,
+        status: 'created',
+        expire_by: qr.close_by,
+      };
+    }
+  } catch (e) {
+    logger.warn(`[CollectQr] UPI QR unavailable, using payment link: ${e?.message}`);
+  }
+
+  if (!link) {
+    link = await createPaymentLink({
+      amountPaise: Math.round(amountDue * 100),
+      currency: 'INR',
+      description,
+      orderId: order._id.toString(),
+      referenceId: `${order._id.toString()}-${Date.now().toString(36)}`,
+      customerName: customerInfo.name || order.customerName || user.name,
+      customerEmail: customerInfo.email || user.email,
+      customerPhone: customerInfo.phone || order.customerPhone || order.deliveryAddress?.phone || user.phone,
+      callbackUrl: frontendBase && order.shareTrackingId ? `${frontendBase}/food/user/track-shared/${order.shareTrackingId}` : '',
+    });
+  }
+  const isUpiQr = String(link.id || '').startsWith('qr_');
 
 
   // CRITICAL: use upsert so this works even if FoodTransaction was never created at order placement
@@ -281,7 +321,9 @@ export async function createCollectQr(
   const finalUrl = link?.short_url ?? link?.shortUrl ?? link?.short_url_path ?? null;
   let qrDataUrl = null;
   try {
-    if (finalUrl) qrDataUrl = await QRCode.toDataURL(finalUrl, { width: 480, margin: 2, errorCorrectionLevel: 'M' });
+    // A Razorpay UPI QR already comes as a ready image; only payment links need a QR drawn from the URL.
+    if (finalUrl && isUpiQr) qrDataUrl = finalUrl;
+    else if (finalUrl) qrDataUrl = await QRCode.toDataURL(finalUrl, { width: 480, margin: 2, errorCorrectionLevel: 'M' });
   } catch (e) {
     logger.warn(`[CollectQr] QR image generation failed: ${e?.message}`);
   }
