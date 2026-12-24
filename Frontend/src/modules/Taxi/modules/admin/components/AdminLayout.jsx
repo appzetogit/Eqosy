@@ -42,6 +42,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Menu,
   MessageCircle,
   Monitor,
   Package,
@@ -613,7 +614,7 @@ const AdminLayout = () => {
   const { settings } = useSettings();
   const adminThemeColor = normalizeHexColor(settings.customization?.admin_theme_color, '#405189');
   const sidebarTextColor = normalizeHexColor(settings.customization?.sidebar_text_color, '#CBD5E1');
-  const [isSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCollapsed, setCollapsed] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -1241,7 +1242,8 @@ const AdminLayout = () => {
     setIsSearchOpen(false);
     setSearchTerm('');
     setIsNotificationsOpen(false);
-  }, [location.pathname]);
+    setIsSidebarOpen(false);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     const { token } = syncAdminSessionBridge();
@@ -1621,10 +1623,17 @@ const AdminLayout = () => {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden bg-neutral-200 font-sans text-gray-900">
+    <div className="flex h-[100dvh] overflow-hidden bg-neutral-200 font-sans text-gray-900">
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 z-[55] bg-gray-900/50 lg:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
       <aside
         className={cn(
-          "relative z-50 flex h-screen flex-col overflow-hidden transition-all duration-500 bg-neutral-950 border-r border-neutral-800/60",
+          "fixed inset-y-0 left-0 z-[60] flex h-[100dvh] max-w-[85vw] shrink-0 flex-col overflow-hidden transition-all duration-300 bg-neutral-950 border-r border-neutral-800/60 lg:relative lg:z-50 lg:max-w-none",
           isCollapsed ? 'w-20' : 'w-72',
           isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
@@ -1667,6 +1676,12 @@ const AdminLayout = () => {
               <h2 className="text-sm font-semibold text-neutral-300 uppercase tracking-wider text-left">
                 Admin Panel
               </h2>
+            </div>
+          )}
+
+          {!isSubadmin && (
+            <div className="px-4 mb-4 lg:hidden">
+              <ModeSwitcher mode={mode} setMode={handleModeChange} />
             </div>
           )}
 
@@ -1763,19 +1778,32 @@ const AdminLayout = () => {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-neutral-100">
-        <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-neutral-200 bg-white px-6 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="h-6 w-1 rounded-full bg-amber-600" />
-            <h2 className="text-[15px] font-bold tracking-tight text-neutral-800">{pageTitle}</h2>
+        <header className="sticky top-0 z-40 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 shadow-sm lg:px-6">
+          <div className="flex min-w-0 items-center gap-2 lg:gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setCollapsed(false);
+                setIsSidebarOpen(true);
+              }}
+              className="rounded-lg p-2 text-neutral-700 hover:bg-neutral-100 lg:hidden"
+              aria-label="Open menu"
+            >
+              <Menu size={20} />
+            </button>
+            <div className="hidden h-6 w-1 rounded-full bg-amber-600 sm:block" />
+            <h2 className="truncate text-[15px] font-bold tracking-tight text-neutral-800">{pageTitle}</h2>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-1 lg:gap-3">
             <LanguageButton />
             {!isSubadmin && (
-              <ModeSwitcher mode={mode} setMode={handleModeChange} />
+              <div className="hidden lg:block">
+                <ModeSwitcher mode={mode} setMode={handleModeChange} />
+              </div>
             )}
 
-            <div className="mr-1 flex items-center gap-1 border-r border-gray-100 pr-4 leading-none">
+            <div className="flex items-center gap-1 border-gray-100 leading-none lg:mr-1 lg:border-r lg:pr-4">
               <button
                 type="button"
                 onClick={() => setIsSearchOpen((current) => !current)}
@@ -1797,7 +1825,7 @@ const AdminLayout = () => {
                 </button>
 
                 <div
-                  className={`absolute right-0 top-full z-50 mt-2 w-[360px] overflow-hidden rounded-[24px] border border-slate-100 bg-white shadow-2xl transition-all ${
+                  className={`fixed left-2 right-2 top-16 z-50 overflow-hidden sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px] rounded-[24px] border border-slate-100 bg-white shadow-2xl transition-all ${
                     isNotificationsOpen ? 'pointer-events-auto scale-100 opacity-100' : 'pointer-events-none scale-95 opacity-0'
                   }`}
                 >
@@ -2197,13 +2225,13 @@ const AdminLayout = () => {
             <div ref={userMenuRef} className="relative">
               <button
                 type="button"
-                className="group flex cursor-pointer items-center gap-3 rounded-full border border-gray-100 bg-gray-50 px-3 py-1.5 transition-all hover:bg-gray-100"
+                className="group flex cursor-pointer items-center gap-3 rounded-full border border-gray-100 bg-gray-50 p-1.5 transition-all hover:bg-gray-100 sm:px-3"
                 onClick={() => setIsUserMenuOpen((current) => !current)}
               >
                 <div className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-slate-500 transition-all group-hover:bg-primary group-hover:text-white">
                   <Users size={14} />
                 </div>
-                <div className="text-left leading-tight">
+                <div className="hidden text-left leading-tight sm:block">
                   <span className="block text-[11px] font-black text-gray-950">
                     {adminProfile?.name || 'Admin'}
                   </span>
@@ -2211,7 +2239,7 @@ const AdminLayout = () => {
                     {adminProfile?.admin_type === 'subadmin' ? adminProfile?.role || 'Subadmin' : 'Superadmin'}
                   </span>
                 </div>
-                <ChevronDown size={14} className="text-gray-300" />
+                <ChevronDown size={14} className="hidden text-gray-300 sm:block" />
               </button>
 
               <div
@@ -2302,7 +2330,14 @@ const AdminLayout = () => {
           </div>
         )}
 
-        <main className="no-scrollbar flex-1 overflow-y-auto p-4 scroll-smooth lg:p-8">
+        <main className="taxi-admin-main no-scrollbar flex-1 overflow-y-auto p-3 scroll-smooth lg:p-8">
+          <style>{`
+            @media (max-width: 767px) {
+              .taxi-admin-main table { min-width: 640px; }
+              .taxi-admin-main div:has(> table) { overflow-x: auto; }
+              .taxi-admin-main > div > .flex.justify-between { flex-wrap: wrap; gap: 0.75rem; }
+            }
+          `}</style>
           <Suspense fallback={<AdminContentSkeleton />}>
             <Outlet />
           </Suspense>
