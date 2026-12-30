@@ -554,42 +554,13 @@ export async function enablePushNotificationSound() {
     pushSoundUnlocked = true;
     localStorage.setItem(pushSoundEnabledStorageKey, "true");
     window.dispatchEvent(new CustomEvent("push-sound-enabled"));
-
-    const players = createPushPlaybackAudio();
-    for (const previewAudio of players) {
-      try {
-        previewAudio.currentTime = 0;
-        await previewAudio.play();
-        pushDebugLog(PUSH_DEBUG_PREFIX, "Manual sound preview succeeded", { source: previewAudio.src });
-        return true;
-      } catch (error) {
-        pushDebugWarn(PUSH_DEBUG_PREFIX, "Manual sound preview failed", {
-          source: previewAudio.src,
-          error: error?.message || error,
-        });
-        // Try next preview source.
-      }
-    }
-
-    await playSynthNotificationBeep();
+    // No sample sound here: the ringtone may only be heard for a real order.
     return true;
   } catch (error) {
-    pushDebugWarn(PUSH_DEBUG_PREFIX, "Manual push sound enable failed, trying synth beep", {
+    pushDebugWarn(PUSH_DEBUG_PREFIX, "Manual push sound enable failed", {
       error: error?.message || error,
     });
-    try {
-      await playSynthNotificationBeep();
-      pushSoundUnlocked = true;
-      localStorage.setItem(pushSoundEnabledStorageKey, "true");
-      window.dispatchEvent(new CustomEvent("push-sound-enabled"));
-    }
-    catch (beepError) {
-      pushDebugWarn(PUSH_DEBUG_PREFIX, "Synth beep fallback failed", {
-        error: beepError?.message || beepError,
-      });
-      return false;
-    }
-    return true;
+    return false;
   } finally {
     if (audio) {
       audio.muted = false;

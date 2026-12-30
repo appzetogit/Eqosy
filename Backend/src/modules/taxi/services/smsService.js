@@ -2,7 +2,11 @@ import { env } from '../../../config/env.js';
 import { ApiError } from '../../../utils/ApiError.js';
 import { AdminBusinessSetting } from '../admin/models/AdminBusinessSetting.js';
 
-const SMS_INDIA_HUB_ENDPOINT = 'https://cloud.smsindiahub.in/api/mt/SendSMS';
+// Direct address disabled: the live server cannot connect to SMS India Hub.
+// const SMS_INDIA_HUB_ENDPOINT = 'https://cloud.smsindiahub.in/api/mt/SendSMS';
+// SMS_INDIA_HUB_URL (.env) holds the Cloudflare Worker address that relays the request.
+const SMS_INDIA_HUB_PATH = '/api/mt/SendSMS';
+const SMS_SEND_FAILED_MESSAGE = 'We could not send the OTP. Please try again.';
 const DLT_TEMPLATE_TEXT =
   process.env.SMS_DLT_TEMPLATE_TEXT ||
   'Welcome to Eqosy. Your OTP for registration is ##var##.BGADEC';
@@ -80,6 +84,14 @@ const getSmsIndiaHubConfig = () => {
     peId,
     templateId,
   };
+};
+
+const getSmsIndiaHubEndpoint = () => {
+  const baseUrl = readValue(process.env.SMS_INDIA_HUB_URL);
+  if (!baseUrl) {
+    throw new ApiError(500, 'SMS_INDIA_HUB_URL is not configured');
+  }
+  return new URL(SMS_INDIA_HUB_PATH, baseUrl);
 };
 
 const logSmsConfigDebug = (config) => {
@@ -218,8 +230,7 @@ const dispatchSmsIndiaHub = async ({ phone, message, templateId, purpose = 'otp'
 
   console.log(`[SMS] Dispatching ${purpose} SMS to ******${msisdn.slice(-4)} via SMS India Hub...`);
 
-  // Primary: GET request on /api/mt/SendSMS (exact method as user sign in)
-  const sendUrl = new URL(SMS_INDIA_HUB_ENDPOINT);
+  const sendUrl = getSmsIndiaHubEndpoint();
   sendUrl.searchParams.append('APIKey', config.apiKey);
   sendUrl.searchParams.append('senderid', config.senderId);
   sendUrl.searchParams.append('channel', 'Trans');
@@ -230,40 +241,32 @@ const dispatchSmsIndiaHub = async ({ phone, message, templateId, purpose = 'otp'
   sendUrl.searchParams.append('TemplateId', resolvedTemplateId);
   sendUrl.searchParams.append('PEID', config.peId);
 
+  const maskedPhone = `******${msisdn.slice(-4)}`;
+  let response;
   let finalResponseText = '';
-  let delivered = false;
-  let jobId = null;
 
+  // No automatic retry: after a timeout the customer could receive two messages.
   try {
-    const primaryRes = await fetch(sendUrl.toString(), { signal: AbortSignal.timeout(15000) });
-    finalResponseText = (await primaryRes.text()).trim();
-    console.log(`[SMS] Primary SendSMS response for ******${msisdn.slice(-4)}: ${finalResponseText}`);
-    const parsed = parseProviderResponse(finalResponseText);
-    const isSuccess = primaryRes.ok && (
-      (parsed && String(parsed.ErrorCode || '') === '000') ||
-      (!parsed && !/error(?!message)|invalid|failed|unauthor|reject/i.test(finalResponseText)) ||
-      finalResponseText.includes('"ErrorCode":"000"')
-    );
-    if (isSuccess) {
-      delivered = true;
-      jobId = parsed?.JobId || null;
-    }
-  } catch (primaryErr) {
-    console.warn(`[SMS] Primary SendSMS failed: ${primaryErr.message}.`);
+    response = await fetch(sendUrl.toString(), { signal: AbortSignal.timeout(15000) });
+    finalResponseText = (await response.text()).trim();
+  } catch (err) {
+    console.warn(`[SMS] ${purpose} to ${maskedPhone} failed: ${err.cause?.code || err.name}`);
+    throw new ApiError(502, SMS_SEND_FAILED_MESSAGE);
   }
 
-  if (!delivered) {
-    throw new ApiError(
-      502,
-      `SMS India Hub rejected ${purpose} request: ${finalResponseText || 'No response'}`,
-    );
+  // SMS India Hub answers HTTP 200 even when it refuses an SMS; only ErrorCode 000 means accepted.
+  const parsed = parseProviderResponse(finalResponseText);
+  const errorCode = String(parsed?.ErrorCode ?? '') || 'none';
+  console.log(`[SMS] ${purpose} to ${maskedPhone}: HTTP ${response.status}, code ${errorCode}`);
+  if (!response.ok || errorCode !== '000') {
+    throw new ApiError(502, SMS_SEND_FAILED_MESSAGE);
   }
 
   return {
     mode: 'live',
     message: 'OTP sent successfully',
     providerResponse: finalResponseText,
-    jobId,
+    jobId: parsed.JobId || null,
   };
 };
 

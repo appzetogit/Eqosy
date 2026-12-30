@@ -7,18 +7,25 @@ import {
   isPushSoundUnlockedInSession,
 } from "@food/utils/firebaseMessaging";
 
+// Inside the phone apps the page runs in a WebView, which rings without this prompt.
+function isAppWebView() {
+  if (typeof window === "undefined") return false;
+  return (
+    Boolean(window.__eqShell) ||
+    Boolean(window.ReactNativeWebView) ||
+    Boolean(window.flutter_inappwebview) ||
+    /\bwv\b|WebView/i.test(navigator.userAgent || "")
+  );
+}
+
 function isMobileDevice() {
   if (typeof window === "undefined" || typeof navigator === "undefined") return false;
 
   const userAgent = navigator.userAgent || "";
   const isMobileUserAgent = /Android|iPhone|iPad|iPod|Mobile|IEMobile|Opera Mini/i.test(userAgent);
   const isSmallViewport = window.matchMedia?.("(max-width: 768px)")?.matches;
-  const isWebView =
-    Boolean(window.ReactNativeWebView) ||
-    Boolean(window.flutter_inappwebview) ||
-    /\bwv\b|WebView/i.test(userAgent);
 
-  return Boolean(isMobileUserAgent || isSmallViewport || isWebView);
+  return Boolean(isMobileUserAgent || isSmallViewport || isAppWebView());
 }
 
 function isPartnerOrderRoute(pathname = "") {
@@ -45,11 +52,13 @@ export default function PushSoundEnableButton() {
   const isPartnerRoute = isPartnerOrderRoute(location.pathname);
 
   const shouldShowPrompt = useMemo(() => {
+    if (isAppWebView()) return false;
     if (isAdminRoute) return false;
     // On mobile browsers, show the sound/notification prompt on partner routes (restaurant/delivery)
     // because background/lockscreen rings require notification permission + a session tap to unlock audio.
     if (isMobile && !isPartnerRoute) return false;
-    if (permission === "denied") return !sessionUnlocked && isPartnerRoute;
+    // Without the Notification API there is nothing to allow, so the tap alone must dismiss the prompt.
+    if (permission === "denied" || permission === "unsupported") return !sessionUnlocked && isPartnerRoute;
     return permission !== "granted" || !sessionUnlocked;
   }, [sessionUnlocked, isAdminRoute, isMobile, isPartnerRoute, permission]);
 

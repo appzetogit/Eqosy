@@ -34,56 +34,6 @@ const normalizeOtpScope = (scope) => {
     return normalized || 'default';
 };
 
-/**
- * Sends SMS via SMS India Hub API
- * @param {string} phone - 10-digit mobile number (will be prefixed with 91)
- * @param {string} otp
- */
-const sendSmsViaIndiaHub = async (phone, otp) => {
-    try {
-        const digits = String(phone || '').replace(/\D/g, '');
-        const msisdn = digits.startsWith('91') ? digits : `91${digits}`;
-        const apiKey = (config.smsApiKey || process.env.SMS_INDIA_HUB_API_KEY || '').trim();
-        const senderId = (config.smsSenderId || process.env.SMS_INDIA_HUB_SENDER_ID || 'BGADEC').trim();
-        const peId = (config.smsPeId || process.env.SMS_INDIA_HUB_PE_ID || '1001164203633432409').trim();
-        const templateId = (config.smsDltTemplateId || process.env.SMS_INDIA_HUB_DLT_TEMPLATE_ID || '1007282516644508833').trim();
-        const message = `Welcome to the Eqosy powered by Appzeto.Your OTP for registration is ${otp}.BGADEC`;
-
-        logger.info(`[SMS] Dispatching live SMS OTP to ${maskPhone(msisdn)} via SMS India Hub...`);
-
-        // Primary: MT SendSMS GET endpoint
-        const sendUrl = new URL('https://cloud.smsindiahub.in/api/mt/SendSMS');
-        sendUrl.searchParams.append('APIKey', apiKey);
-        sendUrl.searchParams.append('senderid', senderId);
-        sendUrl.searchParams.append('channel', 'Trans');
-        sendUrl.searchParams.append('DCS', '0');
-        sendUrl.searchParams.append('flashsms', '0');
-        sendUrl.searchParams.append('number', msisdn);
-        sendUrl.searchParams.append('text', message);
-        sendUrl.searchParams.append('TemplateId', templateId);
-        sendUrl.searchParams.append('PEID', peId);
-
-        try {
-            const res = await fetch(sendUrl.toString(), { signal: AbortSignal.timeout(15000) });
-            const text = await res.text();
-            logger.info(`[SMS] Primary SendSMS response for ${maskPhone(msisdn)}: ${text}`);
-            console.log(`[SMS] Primary SendSMS response for ${msisdn}: ${text}`);
-            // Check for success without blindly matching 'error' due to 'ErrorMessage' key
-            const isSuccess = res.ok && (
-              text.includes('"ErrorCode":"000"') || 
-              !/error(?!message)|invalid|failed|unauthor|reject/i.test(text)
-            );
-            if (isSuccess) {
-                return;
-            }
-        } catch (primaryErr) {
-            logger.warn(`[SMS] Primary SendSMS failed: ${primaryErr.message}`);
-        }
-    } catch (error) {
-        logger.error(`Error sending SMS to ${phone}: ${error.message}`);
-    }
-};
-
 export const createOrUpdateOtp = async (phone, scope = 'default') => {
     const normalizedPhone = normalizeOtpPhone(phone);
     const normalizedScope = normalizeOtpScope(scope);
@@ -167,7 +117,8 @@ export const createOrUpdateOtp = async (phone, scope = 'default') => {
 
     // Only send SMS if not in default OTP mode and not a static number
     if (!config.useDefaultOtp && !staticNumbers.includes(normalizedPhone)) {
-        await sendSmsViaIndiaHub(normalizedPhone, otp);
+        // Throws when the SMS is not accepted, so the app shows an error instead of "OTP sent".
+        await sendOtpSms({ phone: normalizedPhone, otp, purpose: `${normalizedScope} login OTP` });
     }
 
     return otp;
