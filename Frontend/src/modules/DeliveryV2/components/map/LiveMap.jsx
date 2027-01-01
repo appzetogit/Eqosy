@@ -239,7 +239,8 @@ export const LiveMap = ({ onMapClick, onMapLoad, onPathReceived, onPolylineRecei
 
         {parsedRiderLocation && (
           <OverlayView position={parsedRiderLocation} mapPaneName={OverlayView.MARKER_LAYER}>
-            <div style={{ transform: `translate(-50%, -50%) rotate(${parsedRiderLocation.heading || 0}deg)`, transition: 'transform 0.5s linear' }} className="relative w-[4.5rem] h-[4.5rem]">
+            {/* Side-view artwork: always upright, never rotated by GPS heading. */}
+            <div style={{ transform: 'translate(-50%, -50%)' }} className="relative w-[4.5rem] h-[4.5rem]">
               <img
                 src="/MapRider.png"
                 alt="Delivery partner"

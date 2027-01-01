@@ -7,6 +7,7 @@ import {
 import { getIO, rooms, resolveRoomOwnerId } from '../../../../config/socket.js';
 import { addOrderJob } from '../../../../queues/producers/order.producer.js';
 import { scheduleRestaurantRingRepeat } from './orderRingStop.service.js';
+import { withoutCustomerPhone } from '../utils/customerContact.js';
 
 export function enqueueOrderEvent(action, payload = {}) {
   try {
@@ -162,7 +163,7 @@ export function emitOrderStatusSocket({ userId, restaurantId, deliveryPartnerId 
     const io = getIO();
     if (!io) return;
     if (userId) io.to(rooms.user(userId)).emit('order_status_update', payload);
-    if (restaurantId) io.to(rooms.restaurant(restaurantId)).emit('order_status_update', payload);
+    if (restaurantId) io.to(rooms.restaurant(restaurantId)).emit('order_status_update', withoutCustomerPhone(payload));
     if (deliveryPartnerId) io.to(rooms.delivery(deliveryPartnerId)).emit('order_status_update', payload);
   } catch (error) {
     logger.warn(`emitOrderStatusSocket failed: ${error?.message || error}`);
@@ -444,27 +445,27 @@ export async function notifyRestaurantNewOrder(orderDoc) {
 
     const io = getIO();
     if (io) {
-      // Include customer name/phone so the restaurant popup can show & call the customer.
+      // The restaurant popup shows the customer's name; the phone number is never sent to restaurants.
       let customer = null;
       try {
         const rawUser = orderDoc.userId;
-        if (rawUser && typeof rawUser === 'object' && (rawUser.name || rawUser.phone)) {
-          customer = { _id: rawUser._id, name: rawUser.name, phone: rawUser.phone };
+        if (rawUser && typeof rawUser === 'object' && rawUser.name) {
+          customer = { _id: rawUser._id, name: rawUser.name };
         } else if (rawUser) {
           const { FoodUser } = await import('../../../../core/users/user.model.js');
-          const u = await FoodUser.findById(rawUser?._id || rawUser).select('name phone').lean();
-          if (u) customer = { _id: u._id, name: u.name, phone: u.phone };
+          const u = await FoodUser.findById(rawUser?._id || rawUser).select('name').lean();
+          if (u) customer = { _id: u._id, name: u.name };
         }
       } catch (e) {
         logger.warn(`notifyRestaurantNewOrder: customer lookup failed: ${e?.message || e}`);
       }
-      const payload = {
+      const payload = withoutCustomerPhone({
         ...orderDoc.toObject(),
-        ...(customer ? { userId: customer, customerName: customer.name, customerPhone: customer.phone } : {}),
+        ...(customer ? { userId: customer, customerName: customer.name } : {}),
         restaurantId: targetRestaurantId,
         orderMongoId: orderDoc._id?.toString?.() || undefined,
         orderId: orderDoc.order_id || orderDoc._id?.toString?.(),
-      };
+      });
       logger.info(
         `[RestaurantOrders] Emitting new_order strictly to ${rooms.restaurant(targetRestaurantId)} for order ${orderDoc._id?.toString?.() || ''}`,
       );

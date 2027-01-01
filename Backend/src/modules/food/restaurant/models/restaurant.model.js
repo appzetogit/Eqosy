@@ -41,6 +41,10 @@ const geoPointSchema = new mongoose.Schema(
   { _id: false },
 );
 
+/** rejectionReason of a restaurant the admin banned; tells it apart from a rejected joining request. */
+export const RESTAURANT_BANNED_REASON = "Disabled by admin";
+export const RESTAURANT_BLOCKED_MESSAGE = "Your restaurant account has been blocked by the admin. Please contact support.";
+
 const restaurantSchema = new mongoose.Schema(
   {
     restaurantName: {

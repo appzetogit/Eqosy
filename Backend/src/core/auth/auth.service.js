@@ -5,7 +5,7 @@ import { FoodAdmin } from "../admin/admin.model.js";
 import { ADMIN_LEVELS } from "../admin/adminHierarchy.constants.js";
 import { serializeAdminContext } from "../admin/adminHierarchy.service.js";
 import { AdminResetOtp } from "../admin/adminResetOtp.model.js";
-import { FoodRestaurant } from "../../modules/food/restaurant/models/restaurant.model.js";
+import { FoodRestaurant, RESTAURANT_BANNED_REASON, RESTAURANT_BLOCKED_MESSAGE } from "../../modules/food/restaurant/models/restaurant.model.js";
 import { FoodDeliveryPartner } from "../../modules/food/delivery/models/deliveryPartner.model.js";
 import { FoodReferralSettings } from "../../modules/food/admin/models/referralSettings.model.js";
 import { FoodReferralLog } from "../../modules/food/admin/models/referralLog.model.js";
@@ -468,6 +468,8 @@ export const verifyRestaurantOtpAndLogin = async (phone, otp, fcmToken, platform
     throw new AuthError(
       restaurantDoc.status === "pending"
         ? "Your restaurant registration is pending approval."
+        : restaurantDoc.rejectionReason === RESTAURANT_BANNED_REASON
+        ? RESTAURANT_BLOCKED_MESSAGE
         : "Your restaurant registration has been rejected. Please contact support.",
     );
   }
@@ -1042,6 +1044,13 @@ export const refreshAccessToken = async (token) => {
     const dp = await FoodDeliveryPartner.findById(payload.userId).select("status").lean();
     if (dp?.status === "terminated") {
       throw new AuthError("Your account has been terminated.");
+    }
+  }
+
+  if (payload?.role === ROLES.RESTAURANT) {
+    const r = await FoodRestaurant.findById(payload.userId).select("status").lean();
+    if (r?.status === "rejected") {
+      throw new AuthError(RESTAURANT_BLOCKED_MESSAGE);
     }
   }
 

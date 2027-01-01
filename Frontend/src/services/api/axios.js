@@ -267,6 +267,13 @@ apiClient.interceptors.response.use(
       return Promise.reject(err);
     }
     
+    // Banned by the admin: log out at once and say why. A token refresh would be refused anyway.
+    if (err.response.data?.code === "ACCOUNT_BLOCKED") {
+      toast.error(err.response.data.message, { id: "account-blocked", duration: 10000 });
+      onRefreshFailed(original.contextModule || getModuleFromUrl(original.url));
+      return Promise.reject(err);
+    }
+
     // Do NOT attempt token refresh or trigger onRefreshFailed for authentication endpoints
     // or public page/config endpoints (terms, privacy, public data) where 401 must not trigger session expiration.
     const reqUrl = String(original.url || "").toLowerCase();

@@ -52,7 +52,7 @@ import {
 import { useCompanyName } from "@food/hooks/useCompanyName"
 import { useUserNotifications, getSocket } from "@food/hooks/useUserNotifications"
 import { getOrderDisplayDistance } from "@food/utils/common"
-import { getStoredLanguage } from "@/shared/language/googleTranslate"
+import { getStoredLanguage, hasChosenLanguage, setLanguage } from "@/shared/language/googleTranslate"
 import { LANGUAGE_CHANGED_EVENT } from "@/shared/language/languages"
 import circleIcon from "@food/assets/circleicon.png"
 import { RESTAURANT_PIN_SVG, CUSTOMER_PIN_SVG, RIDER_BIKE_SVG } from "@food/constants/mapIcons"
@@ -1236,16 +1236,6 @@ export default function OrderTracking({ isSharedView = false }) {
     return `${minutes}:${String(seconds).padStart(2, '0')}`
   }, [editWindowRemainingMs])
 
-  const restaurantContactPhone = String(
-    order?.restaurantPhone ||
-      order?.restaurantId?.phone ||
-      order?.restaurantId?.ownerPhone ||
-      order?.restaurantId?.primaryContactNumber ||
-      order?.restaurant?.phone ||
-      order?.restaurant?.ownerPhone ||
-      '',
-  ).trim();
-
   const handleCallRestaurant = (e) => {
     // Prevent event bubbling if necessary
     if (e && e.stopPropagation) e.stopPropagation();
@@ -1254,6 +1244,7 @@ export default function OrderTracking({ isSharedView = false }) {
       order?.restaurantPhone ||
       order?.restaurantId?.phone ||
       order?.restaurantId?.ownerPhone ||
+      order?.restaurantId?.primaryContactNumber ||
       order?.restaurantId?.contact?.phone ||
       order?.restaurant?.phone ||
       order?.restaurant?.ownerPhone ||
@@ -1370,6 +1361,11 @@ export default function OrderTracking({ isSharedView = false }) {
 
         if (isShared) {
           finalOrderData = await fetchPublicOrderDetails(shareId);
+          // The receiver's message came in this language; open the page in it too unless they picked their own.
+          const messageLanguage = finalOrderData?.recipient?.language
+          if (isInitial && messageLanguage && messageLanguage !== "en" && !hasChosenLanguage()) {
+            void setLanguage(messageLanguage, { persist: false })
+          }
         } else {
           const response = await fetchOrderDetailsWithFallback({ force: isInitial });
           if (!isSubscribed) return;
@@ -2213,11 +2209,6 @@ export default function OrderTracking({ isSharedView = false }) {
                     {order?.restaurant?.restaurantName || order?.restaurantId?.restaurantName || storeWord}
                   </h3>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{storeWord}</p>
-                  {restaurantContactPhone && (
-                    <p className="text-xs font-semibold text-gray-700 dark:text-gray-300 mt-1">
-                      {String(restaurantContactPhone).replace(/\D/g, "").replace(/^(?:\+?91|0)(?=\d{10}$)/, "").slice(-10)}
-                    </p>
-                  )}
                 </div>
               </div>
               <button

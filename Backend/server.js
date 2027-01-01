@@ -31,6 +31,7 @@ let fulfilmentSweepInterval = null;
 let codVerificationSweepInterval = null;
 let selfieCleanupInterval = null;
 let abandonedOnlineOrdersInterval = null;
+let surgeWeatherInterval = null;
 
 const gracefulShutdown = async (signal) => {
     logger.info(`${signal} received, starting graceful shutdown`);
@@ -54,6 +55,7 @@ const gracefulShutdown = async (signal) => {
             if (codVerificationSweepInterval) clearInterval(codVerificationSweepInterval);
             if (selfieCleanupInterval) clearInterval(selfieCleanupInterval);
             if (abandonedOnlineOrdersInterval) clearInterval(abandonedOnlineOrdersInterval);
+            if (surgeWeatherInterval) clearInterval(surgeWeatherInterval);
             logger.info('Graceful shutdown complete');
             process.exit(0);
         } catch (err) {
@@ -265,6 +267,18 @@ const startServer = async () => {
             }
         };
         codVerificationSweepInterval = setInterval(runCodVerificationSweep, 5 * 1000);
+
+        // Weather per zone for the automatic rain / heat surge. Readings expire after 45 minutes.
+        const runSurgeWeather = async () => {
+            try {
+                const { refreshSurgeWeather } = await import('./src/modules/food/admin/services/surgeWeather.service.js');
+                await refreshSurgeWeather();
+            } catch (err) {
+                logger.error(`Surge weather error: ${err.message}`);
+            }
+        };
+        runSurgeWeather();
+        surgeWeatherInterval = setInterval(runSurgeWeather, 10 * 60 * 1000);
 
         // Delivery verification selfies are removed (file + DB) after 2 days (SELFIE_RETENTION_DAYS).
         const runSelfieCleanup = async () => {

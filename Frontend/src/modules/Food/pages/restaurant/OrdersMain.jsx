@@ -45,17 +45,9 @@ const debugError = (...args) => { };
 
 const STORAGE_KEY = "restaurant_online_status";
 
-// Customer name / phone from any order shape (API list, socket payload, popup).
+// Customer name from any order shape (API list, socket payload, popup). Their phone number is never shown here.
 const getCustomerName = (order) =>
   order?.userId?.name || order?.user?.name || order?.customerName || "";
-const getCustomerPhone = (order) =>
-  String(
-    order?.customerPhone ||
-      order?.userId?.phone ||
-      order?.user?.phone ||
-      order?.phone ||
-      "",
-  ).trim();
 
 // Top filter tabs
 const filterTabs = [
@@ -763,9 +755,6 @@ function TableBookings() {
                   <h3 className="text-sm font-bold text-gray-900">
                     {booking.user?.name}
                   </h3>
-                  <p className="text-[11px] text-gray-500">
-                    {booking.user?.phone || "No phone"}
-                  </p>
                 </div>
                 <span
                   className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${booking.status === "confirmed"
@@ -2426,28 +2415,17 @@ export default function OrdersMain() {
                     </div>
                   )}
 
-                  {/* Customer name + phone */}
+                  {/* Customer name */}
                   {(() => {
                     const o = popupOrder || newOrder;
                     const cName = getCustomerName(o);
-                    const cPhone = getCustomerPhone(o);
-                    if (!cName && !cPhone) return null;
+                    if (!cName) return null;
                     return (
                       <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2">
                         <div className="min-w-0">
                           <p className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Customer</p>
-                          <p className="text-sm font-semibold text-gray-900 truncate">{cName || "Customer"}</p>
-                          {cPhone && <p className="text-xs font-medium text-gray-700">{cPhone}</p>}
+                          <p className="text-sm font-semibold text-gray-900 truncate">{cName}</p>
                         </div>
-                        {cPhone && (
-                          <a
-                            href={`tel:${cPhone}`}
-                            className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-full bg-green-500 text-white active:bg-green-600"
-                            aria-label="Call customer"
-                          >
-                            <Phone className="w-4 h-4" />
-                          </a>
-                        )}
                       </div>
                     );
                   })()}
@@ -3132,7 +3110,6 @@ function OrderCard({
             "",
         ).trim()
       : "";
-  const customerPhone = getCustomerPhone(fullOrder);
   const hasPartnerAssigned = Boolean(
     deliveryPartnerId &&
     (deliveryPartnerName || deliveryPartnerPhone || normalizedDispatchStatus === "accepted") &&
@@ -3209,7 +3186,7 @@ function OrderCard({
       {(() => {
         const showPartner = hasPartnerAssigned || canCallDeliveryPartner;
         const isFinal = ["delivered", "cancel", "completed"].some((s) => normalizedStatus.includes(s));
-        if (!customerName && !customerPhone && !showPartner && isFinal) return null;
+        if (!customerName && !showPartner && isFinal) return null;
         return (
           <div className="mx-3 mb-3 rounded-xl border border-gray-200 bg-gray-50/70 divide-y divide-gray-200 overflow-hidden">
             {/* Customer */}
@@ -3217,35 +3194,16 @@ function OrderCard({
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-green-700">Customer</p>
                 <p className="text-xs font-semibold text-gray-900 truncate">{customerName || "—"}</p>
-                {customerPhone && (
-                  <p className="text-[11px] font-medium text-gray-600 truncate">{customerPhone}</p>
-                )}
               </div>
-              {customerPhone && (
-                <a
-                  href={`tel:${customerPhone}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className="shrink-0 inline-flex items-center justify-center w-8 h-8 rounded-full border border-green-200 bg-green-50 text-green-600 active:bg-green-100 transition-colors"
-                  title={`Call customer: ${customerPhone}`}
-                  aria-label="Call customer"
-                >
-                  <Phone className="w-4 h-4" />
-                </a>
-              )}
             </div>
             {/* Delivery partner */}
             <div className="flex items-center justify-between gap-2 px-3 py-2">
               <div className="min-w-0">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-blue-700">Delivery Partner</p>
                 {showPartner ? (
-                  <>
-                    <p className="text-xs font-semibold text-gray-900 truncate">
-                      {deliveryPartnerName || "Partner Assigned"}
-                    </p>
-                    {deliveryPartnerPhone && (
-                      <p className="text-[11px] font-medium text-gray-600 truncate">{deliveryPartnerPhone}</p>
-                    )}
-                  </>
+                  <p className="text-xs font-semibold text-gray-900 truncate">
+                    {deliveryPartnerName || "Partner Assigned"}
+                  </p>
                 ) : !isFinal ? (
                   <p className="text-xs font-semibold text-amber-600 truncate">🚚 Finding Partner...</p>
                 ) : (

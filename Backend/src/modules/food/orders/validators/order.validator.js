@@ -126,6 +126,7 @@ export function validateCreateOrderDto(body) {
         orderForSomeoneElse: z.boolean().optional(),
         recipientName: z.string().max(80).optional(),
         recipientPhone: z.string().optional(),
+        language: z.string().max(10).optional(),
         pricing: pricingSchema,
         deliveryFleet: z.string().optional(),
         note: z.string().optional(),

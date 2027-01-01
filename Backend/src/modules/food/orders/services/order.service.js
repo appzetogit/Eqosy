@@ -1,5 +1,4 @@
 import mongoose from 'mongoose';
-import crypto from 'crypto';
 import { FoodOrder, FoodSettings } from '../models/order.model.js';
 import { FoodReview } from '../models/foodReview.model.js';
 // import { paymentSnapshotFromOrder } from './foodOrderPayment.service.js';
@@ -14,7 +13,6 @@ import { buildPaginationOptions, buildPaginatedResult } from '../../../../utils/
 import { isSuperAdminLike, normalizeObjectIdList } from '../../../../core/admin/adminHierarchy.service.js';
 import { FoodOffer } from '../../admin/models/offer.model.js';
 import { FoodOfferUsage } from '../../admin/models/offerUsage.model.js';
-import { FoodDeliverySurgeZone } from '../../admin/models/deliverySurgeZone.model.js';
 import { FoodRestaurantCommission } from '../../admin/models/restaurantCommission.model.js';
 import { FoodTransaction } from '../models/foodTransaction.model.js';
 import { FoodUserPenalty } from '../models/userPenalty.model.js';
@@ -44,6 +42,9 @@ import * as paymentService from './order-payment.service.js';
 import * as partialFulfilmentService from './partialFulfilment.service.js';
 import * as codVerificationService from './codVerification.service.js';
 import { stopOrderRing } from './orderRingStop.service.js';
+import { createShareTrackingId, getRecipientShareText, notifyRecipientOrderPlaced } from './recipientNotify.service.js';
+import { normalizeRecipientLanguage } from '../utils/recipientMessages.js';
+import { withoutCustomerPhone } from '../utils/customerContact.js';
 import {
   enqueueOrderEvent,
   generateFourDigitDeliveryOtp,
@@ -67,14 +68,6 @@ import {
   emitOrderStatusSocket,
 } from './order.helpers.js';
 // ðŸ—‘ï¸ Moved to foodTransaction.service.js to centralize finance logic.
-
-async function getZoneSurgeSnapshot(zoneId) {
-  if (!zoneId) return { surgeAmount: 0, isEnabled: false };
-  const config = await FoodDeliverySurgeZone.findOne({ zoneId }).lean();
-  if (!config?.isEnabled) return { surgeAmount: 0, isEnabled: false };
-  const surgeAmount = Math.round((Number(config?.surgeAmount || 0) * 100)) / 100;
-  return { surgeAmount: surgeAmount > 0 ? surgeAmount : 0, isEnabled: true };
-}
 
 /** Append-only food_order_payments row; never blocks main flow on failure */
 // ðŸ—‘ï¸ Deprecated in favor of FoodTransaction system.
@@ -247,6 +240,7 @@ export async function createOrder(userId, dto) {
       deliveryPartnerIncentiveEligible: Boolean(pricingResult.pricing.deliveryPartnerIncentiveEligible || false),
       platformFee: Number(pricingResult.pricing.platformFee ?? 0) || 0,
       surgeAmount: Number(pricingResult.pricing.surgeAmount ?? 0) || 0,
+      surgeTitle: pricingResult.pricing.surgeTitle || undefined,
       additionalCharges: Array.isArray(pricingResult.pricing.additionalCharges) ? pricingResult.pricing.additionalCharges : [],
       additionalChargesTotal: Number(pricingResult.pricing.additionalChargesTotal ?? 0) || 0,
       discount: Number(pricingResult.pricing.discount ?? 0) || 0,
@@ -269,8 +263,6 @@ export async function createOrder(userId, dto) {
     const orderZoneId = resolvedOrderZoneId
       ? toObjectId(resolvedOrderZoneId, 'Zone ID')
       : toObjectId(restaurant.zoneId, 'Restaurant Zone ID');
-    const surgeSnapshot = await getZoneSurgeSnapshot(orderZoneId);
-    normalizedPricing.surgeAmount = surgeSnapshot.surgeAmount;
 
     normalizedPricing.deliveryPartnerTip = Math.round(
       Math.max(0, Number(dto.pricing?.deliveryPartnerTip ?? 0) || 0) * 100,
@@ -408,7 +400,14 @@ export async function createOrder(userId, dto) {
       customerName: String((forOther ? dto.recipientName : dto.customerName) || deliveryAddress.fullName || ""),
       customerPhone: String((forOther ? dto.recipientPhone : dto.customerPhone) || deliveryAddress.phone || ""),
       ...(dto.orderForSomeoneElse
-        ? { recipient: { isSomeoneElse: true, name: dto.recipientName, phone: dto.recipientPhone } }
+        ? {
+            recipient: {
+              isSomeoneElse: true,
+              name: dto.recipientName,
+              phone: dto.recipientPhone,
+              language: normalizeRecipientLanguage(dto.language),
+            },
+          }
         : {}),
       pricing: normalizedPricing,
       payment,
@@ -460,7 +459,7 @@ export async function createOrder(userId, dto) {
     }
 
     if (!order.shareTrackingId) {
-      order.shareTrackingId = crypto.randomUUID();
+      order.shareTrackingId = createShareTrackingId();
     }
 
     await order.save();
@@ -633,6 +632,15 @@ export async function createOrder(userId, dto) {
     }
 
     const saved = normalizeOrderForClient(order);
+    if (forOther) {
+      // Online orders: the receiver is told only after the payment succeeds (verifyPayment / Razorpay recovery).
+      if (paymentMethod !== "razorpay") void notifyRecipientOrderPlaced(order._id);
+      try {
+        saved.recipientShareText = await getRecipientShareText(order, restaurant.restaurantName);
+      } catch (err) {
+        logger.warn(`Recipient share text failed for order ${order._id}: ${err.message}`);
+      }
+    }
     return { order: saved, razorpay: razorpayPayload };
   } catch (err) {
     logger.error(`Order placement error: ${err.message}`, { stack: err.stack, userId, dto });
@@ -702,6 +710,7 @@ export async function verifyPayment(userId, dto) {
 
   // The money for any cancellation charge on this order has now really arrived: clear it (re-enables COD).
   void cancellationService.markPenaltiesPaidForOrder(order._id, 'online');
+  void notifyRecipientOrderPlaced(order._id);
 
   // After online payment is verified, now notify restaurant about the new order.
   // Scheduled orders stay on hold until 20 min before scheduledAt (released by processScheduledFoodOrders).
@@ -810,6 +819,7 @@ export async function recoverCapturedRazorpayOrder(order, paymentObj = {}, { byR
   }
 
   void cancellationService.markPenaltiesPaidForOrder(order._id, "online");
+  if (shouldActivate) void notifyRecipientOrderPlaced(order._id);
 
   if (shouldActivate && !isScheduledOrderOnHold(order)) {
     if (!order.scheduledDispatched) {
@@ -1067,7 +1077,7 @@ export async function listOrdersUser(userId, query) {
 
 async function ensureShareTrackingId(order) {
   if (!order || order.shareTrackingId) return order;
-  const shareTrackingId = crypto.randomUUID();
+  const shareTrackingId = createShareTrackingId();
   await FoodOrder.updateOne(
     { _id: order._id },
     { $set: { shareTrackingId } },
@@ -1768,7 +1778,7 @@ export async function getOrderPublic(shareId) {
   const maskPhone = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length > 4 ? `${'X'.repeat(d.length - 4)}${d.slice(-4)}` : ''; };
   if (normalized.deliveryAddress) normalized.deliveryAddress = { ...normalized.deliveryAddress, phone: maskPhone(normalized.deliveryAddress.phone) };
   normalized.customerPhone = maskPhone(normalized.customerPhone);
-  if (normalized.recipient) normalized.recipient = { isSomeoneElse: Boolean(normalized.recipient.isSomeoneElse), name: normalized.recipient.name || '', phone: maskPhone(normalized.recipient.phone) };
+  if (normalized.recipient) normalized.recipient = { isSomeoneElse: Boolean(normalized.recipient.isSomeoneElse), name: normalized.recipient.name || '', phone: maskPhone(normalized.recipient.phone), language: normalized.recipient.language || 'en' };
 
   return {
     shareTrackingId: order.shareTrackingId,
@@ -2627,7 +2637,7 @@ export async function assignDeliveryPartnerAdmin(
       io.to(deliveryRoom).emit("order_assigned", sanitizedPayload);
       io.to(deliveryRoom).emit("play_notification_sound", sanitizedPayload);
       io.to(rooms.user(order.userId)).emit("order_status_update", sanitizedPayload);
-      io.to(rooms.restaurant(order.restaurantId)).emit("order_status_update", sanitizedPayload);
+      io.to(rooms.restaurant(order.restaurantId)).emit("order_status_update", withoutCustomerPhone(sanitizedPayload));
     }
 
     await notifyOwnersSafely([{ ownerType: "DELIVERY_PARTNER", ownerId: deliveryPartnerId }], {
@@ -2826,7 +2836,6 @@ export async function handoverDeliveryOrder(orderId, partnerId, payload = {}) {
       };
       io.to('admin_room').emit("admin_handover_request", adminPayload);
       io.to('admin_room').emit("admin_notification", adminPayload);
-      io.emit("admin_handover_request", adminPayload);
       io.to(rooms.delivery(partnerId)).emit("order_handover_requested", adminPayload);
 
       const restaurantPayload = {

@@ -3,7 +3,7 @@ import { invalidateCategoryCache } from '../../restaurant/services/restaurantCat
 import { ValidationError, ForbiddenError } from '../../../../core/auth/errors.js';
 import { logger } from '../../../../utils/logger.js';
 import { isSuperAdminLike, normalizeObjectIdList } from '../../../../core/admin/adminHierarchy.service.js';
-import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
+import { FoodRestaurant, RESTAURANT_BANNED_REASON, RESTAURANT_BLOCKED_MESSAGE } from '../../restaurant/models/restaurant.model.js';
 import { FoodRestaurantChangeRequest } from '../../restaurant/models/restaurantChangeRequest.model.js';
 import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
 import { DeliverySupportTicket } from '../../delivery/models/supportTicket.model.js';
@@ -20,6 +20,8 @@ import { FoodRestaurantCommission } from '../models/restaurantCommission.model.j
 import { auditLegacyCommissionChange } from './commissionLeague.service.js';
 import { FoodDeliveryCommissionRule } from '../models/deliveryCommissionRule.model.js';
 import { FoodDeliverySurgeZone } from '../models/deliverySurgeZone.model.js';
+import { isSurgeWeatherConfigured, refreshSurgeWeather } from './surgeWeather.service.js';
+import { needsWeather, resolveZoneSurge, withAutoSurgeDefaults } from '../../utils/zoneSurge.js';
 import { FoodFeeSettings } from '../models/feeSettings.model.js';
 import { FeedbackExperience } from '../models/feedbackExperience.model.js';
 import { FoodUser } from '../../../../core/users/user.model.js';
@@ -317,7 +319,7 @@ export async function getRestaurants(query = {}, adminContext = null) {
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(limit)
-            .select('restaurantName slug location area city status ownerName ownerPhone zoneId zoneFeaturedRank profileImage coverImages menuImages isRestaurant isSponsored codEnabled codMaxOrderAmount')
+            .select('restaurantName slug location area city status ownerName ownerPhone zoneId zoneFeaturedRank profileImage coverImages menuImages isRestaurant isSponsored codEnabled codMaxOrderAmount rejectionReason')
             .populate('zoneId', 'name zoneName')
             .lean(),
         FoodRestaurant.countDocuments(filter)
@@ -2947,12 +2949,14 @@ export async function updateRestaurantById(id, body = {}) {
         doc.isRestaurant = parseBooleanLike(body.isRestaurant, 'isRestaurant');
     }
 
+    let accessChange = null;
     // The edit form sends `isActive`; a restaurant is "active" when its status is approved
     // (same mapping as updateRestaurantStatus). Only flip it when the value actually changes.
     if (body.isActive !== undefined) {
         const wantActive = parseBooleanLike(body.isActive, 'isActive');
         const currentlyActive = doc.status === 'approved';
         if (wantActive !== currentlyActive) {
+            accessChange = { banned: !wantActive };
             doc.status = wantActive ? 'approved' : 'rejected';
             if (wantActive) {
                 doc.approvedAt = new Date();
@@ -2960,7 +2964,7 @@ export async function updateRestaurantById(id, body = {}) {
                 doc.rejectionReason = undefined;
             } else {
                 doc.rejectedAt = new Date();
-                doc.rejectionReason = 'Disabled by admin';
+                doc.rejectionReason = RESTAURANT_BANNED_REASON;
             }
         }
     }
@@ -3040,6 +3044,7 @@ export async function updateRestaurantById(id, body = {}) {
     }
 
     await doc.save();
+    if (accessChange) await applyRestaurantAccessChange(doc._id, accessChange);
 
     // Bank/UPI details entered by an admin must also prove they belong to the restaurant.
     if (['accountNumber', 'ifscCode', 'upiId'].some((k) => body[k] !== undefined)) {
@@ -3049,24 +3054,57 @@ export async function updateRestaurantById(id, body = {}) {
     return FoodRestaurant.findById(id).select('-__v').populate('zoneId', 'name zoneName serviceLocation isActive').lean();
 }
 
+/**
+ * After a ban or unban: customers see the change at once, and a banned restaurant is logged out on every device
+ * (live event for open apps, push for closed ones; the auth middleware rejects anything that still gets through).
+ * Best effort: the saved status is what counts, so nothing here may fail the admin's request.
+ */
+async function applyRestaurantAccessChange(restaurantId, { banned }) {
+    try {
+        const { invalidateCache } = await import('../../../../middleware/cache.js');
+        await Promise.all(['restaurants*', 'restaurant_detail:*', 'restaurant_menu:*'].map((key) => invalidateCache(key)));
+    } catch (err) {
+        logger.warn(`Restaurant cache refresh failed: ${err.message}`);
+    }
+    if (!banned) return;
+
+    try {
+        await FoodRefreshToken.deleteMany({ userId: restaurantId });
+    } catch (err) {
+        logger.warn(`Could not drop sessions of banned restaurant ${restaurantId}: ${err.message}`);
+    }
+    const data = { type: 'account_status_changed', status: 'banned' };
+    try {
+        const { getIO, rooms } = await import('../../../../config/socket.js');
+        getIO()?.to(rooms.restaurant(restaurantId)).emit('account_status_changed', { ...data, message: RESTAURANT_BLOCKED_MESSAGE });
+    } catch (err) {
+        logger.warn(`Live logout of restaurant ${restaurantId} failed: ${err.message}`);
+    }
+    try {
+        const { notifyOwnerSafely } = await import('../../../../core/notifications/firebase.service.js');
+        await notifyOwnerSafely(
+            { ownerType: 'RESTAURANT', ownerId: restaurantId },
+            { title: 'Account blocked', body: RESTAURANT_BLOCKED_MESSAGE, data },
+        );
+    } catch (err) {
+        logger.warn(`Ban notification to restaurant ${restaurantId} failed: ${err.message}`);
+    }
+}
+
 export async function updateRestaurantStatus(id, body = {}) {
     if (!id || !mongoose.Types.ObjectId.isValid(id)) return null;
     const raw = body.status !== undefined ? body.status : body.isActive;
     const isActive = parseBooleanLike(raw, 'status');
-    const status = isActive ? 'approved' : 'rejected';
 
-    return FoodRestaurant.findByIdAndUpdate(
+    const updated = await FoodRestaurant.findByIdAndUpdate(
         id,
-        {
-            $set: {
-                status,
-                approvedAt: isActive ? new Date() : undefined,
-                rejectedAt: isActive ? undefined : new Date(),
-                rejectionReason: isActive ? undefined : 'Disabled by admin'
-            }
-        },
+        isActive
+            ? { $set: { status: 'approved', approvedAt: new Date() }, $unset: { rejectedAt: 1, rejectionReason: 1 } }
+            : { $set: { status: 'rejected', rejectedAt: new Date(), rejectionReason: RESTAURANT_BANNED_REASON } },
         { new: true, runValidators: false }
     ).lean();
+    if (updated) await applyRestaurantAccessChange(updated._id, { banned: !isActive });
+    return updated;
 }
 
 export async function deleteRestaurant(id) {
@@ -6319,10 +6357,14 @@ export async function getDeliveryZoneSurgeConfigs() {
             zoneActive: zone.isActive !== false,
             isEnabled: cfg?.isEnabled === true,
             surgeAmount,
-            surgeTitle: cfg?.surgeTitle || 'Surge Charge'
+            surgeTitle: cfg?.surgeTitle || 'Surge Charge',
+            autoSurges: withAutoSurgeDefaults(cfg?.autoSurges),
+            weather: cfg?.weather?.checkedAt ? cfg.weather : null,
+            // What a customer ordering in this zone right now is charged.
+            activeSurge: resolveZoneSurge(cfg)
         };
     });
-    return { surgeConfigs };
+    return { surgeConfigs, weatherConfigured: isSurgeWeatherConfigured() };
 }
 
 export async function upsertDeliveryZoneSurgeConfig(body, adminId = null) {
@@ -6335,12 +6377,21 @@ export async function upsertDeliveryZoneSurgeConfig(body, adminId = null) {
         payload.surgeTitle = String(body.surgeTitle).trim() || 'Surge Charge';
     }
     if (typeof body.isEnabled === 'boolean') payload.isEnabled = body.isEnabled;
+    if (body.autoSurges) payload.autoSurges = body.autoSurges;
     if (adminId && mongoose.Types.ObjectId.isValid(adminId)) payload.updatedBy = new mongoose.Types.ObjectId(adminId);
     const updated = await FoodDeliverySurgeZone.findOneAndUpdate(
         { zoneId: body.zoneId },
         { $set: payload, $setOnInsert: { zoneId: body.zoneId } },
         { new: true, upsert: true }
     ).populate('zoneId', 'name zoneName isActive').lean();
+    // Check the weather right away so a surge switched on during rain applies now, not at the next 10-minute check.
+    if (body.autoSurges && needsWeather(updated)) {
+        try {
+            await refreshSurgeWeather({ zoneId: body.zoneId });
+        } catch (error) {
+            logger.warn(`Surge weather refresh failed: ${error.message}`);
+        }
+    }
     return updated;
 }
 

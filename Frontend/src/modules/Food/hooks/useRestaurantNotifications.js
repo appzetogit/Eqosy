@@ -5,6 +5,7 @@ import { API_BASE_URL, resolveSocketOrigin } from '@food/api/config';
 import { restaurantAPI } from '@food/api';
 import alertSound from '@food/assets/audio/alert.mp3';
 import { toast } from 'sonner';
+import { clearModuleAuth } from '@food/utils/auth';
 import { dispatchNotificationInboxRefresh } from '@food/hooks/useNotificationInbox';
 import { getPushServiceWorkerRegistration } from '@food/utils/firebaseMessaging';
 const debugLog = (...args) => {}
@@ -926,6 +927,16 @@ export const useRestaurantNotifications = () => {
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('restaurant_order_updated', { detail: data }));
       }
+    });
+
+    // Banned by the admin while the app is open: log out on the spot, without waiting for the next request.
+    socketRef.current.on('account_status_changed', (data) => {
+      if (data?.status !== 'banned') return;
+      stopAlertLoop();
+      socketRef.current?.disconnect();
+      clearModuleAuth('restaurant');
+      toast.error(data.message, { id: 'account-blocked', duration: 10000 });
+      window.dispatchEvent(new CustomEvent('app:auth-stale', { detail: { role: 'restaurant' } }));
     });
 
     socketRef.current.on('admin_notification', (payload) => {

@@ -234,7 +234,8 @@ const dispatchSmsIndiaHub = async ({ phone, message, templateId, purpose = 'otp'
   sendUrl.searchParams.append('APIKey', config.apiKey);
   sendUrl.searchParams.append('senderid', config.senderId);
   sendUrl.searchParams.append('channel', 'Trans');
-  sendUrl.searchParams.append('DCS', '0');
+  // 8 = Unicode: required for Hindi and other non-English text, which arrives as "????" with 0.
+  sendUrl.searchParams.append('DCS', /[^\x00-\x7F]/.test(message) ? '8' : '0');
   sendUrl.searchParams.append('flashsms', '0');
   sendUrl.searchParams.append('number', msisdn);
   sendUrl.searchParams.append('text', message);
@@ -301,6 +302,31 @@ export const formatDeliveryDropOtpMessage = ({ otp, orderId = '', templateText =
 export const sendOtpSms = async ({ phone, otp, purpose = 'otp' }) => {
   const message = `Welcome to the Eqosy powered by Appzeto.Your OTP for registration is ${otp}.BGADEC`;
   return dispatchSmsIndiaHub({ phone, message, purpose });
+};
+
+/**
+ * Tracking-link SMS to the receiver of an "Order for someone else" order, in the customer's language.
+ * Operators only deliver DLT-approved text, so a language is used only once its template id is configured:
+ *   SMS_TRACKING_TEMPLATE_ID_HI=...            (EN, HI, BN, MR, GU, TA, TE, KN, ML, PA, OR, UR)
+ *   SMS_TRACKING_TEMPLATE_TEXT_HI=...          (optional, when the approved wording differs from ours)
+ * Without one for the chosen language the English template is used; without either, no SMS is sent.
+ */
+export const sendRecipientTrackingSms = async ({ phone, language, buildMessage }) => {
+  const resolved = [language, 'en'].find((lang) =>
+    readValue(process.env[`SMS_TRACKING_TEMPLATE_ID_${lang.toUpperCase()}`]),
+  );
+  if (!resolved) {
+    console.warn('[SMS] recipient tracking SMS skipped: SMS_TRACKING_TEMPLATE_ID_EN is not configured');
+    return { mode: 'skipped' };
+  }
+
+  const suffix = resolved.toUpperCase();
+  return dispatchSmsIndiaHub({
+    phone,
+    message: buildMessage(resolved, readValue(process.env[`SMS_TRACKING_TEMPLATE_TEXT_${suffix}`])),
+    templateId: readValue(process.env[`SMS_TRACKING_TEMPLATE_ID_${suffix}`]),
+    purpose: 'recipient_tracking',
+  });
 };
 
 /**

@@ -28,6 +28,8 @@ import { calculateDistance, getOrderDisplayDistance, formatOrderDistance } from 
 import { getCustomerBillFees } from "@food/utils/groceryPricingDisplay"
 import { calculateDistanceInKm, extractCoords } from "@food/utils/geoDistance"
 import { isModuleAuthenticated, clearModuleAuth, clearAuthData } from "@food/utils/auth"
+import { getStoredLanguage } from "@/shared/language/googleTranslate"
+import ShareWithRecipientCard from "./ShareWithRecipientCard"
 import zoopSound from "@food/assets/audio/zomato_sms.mp3"
 const debugLog = (...args) => { }
 const debugWarn = (...args) => { }
@@ -185,6 +187,7 @@ function CartInner() {
   const [orderForSomeoneElse, setOrderForSomeoneElse] = useState(false)
   const [otherRecipient, setOtherRecipient] = useState({ name: "", phone: "" })
   const [placedShareId, setPlacedShareId] = useState("")
+  const [placedShareText, setPlacedShareText] = useState("")
   // Online order that was created but not paid yet, so "Retry payment" reuses it instead of creating a duplicate.
   const pendingOnlineOrderRef = useRef(null)
 
@@ -1979,6 +1982,7 @@ function CartInner() {
     pendingOnlineOrderRef.current = null
     setPlacedOrderId(String(order?._id || order?.orderId || order?.id || ""))
     setPlacedShareId(String(order?.shareTrackingId || ""))
+    setPlacedShareText(String(order?.recipientShareText || ""))
     setShowOrderSuccess(true)
     window.dispatchEvent(new CustomEvent('order-placed', { detail: { order } }))
     clearCart()
@@ -2356,7 +2360,7 @@ function CartInner() {
         },
         customerName: recipientName,
         customerPhone: recipientPhone || defaultAddress?.phone || "",
-        ...(orderForSomeoneElse ? { orderForSomeoneElse: true, recipientName, recipientPhone } : {}),
+        ...(orderForSomeoneElse ? { orderForSomeoneElse: true, recipientName, recipientPhone, language: getStoredLanguage() } : {}),
         restaurantId: finalRestaurantId,
         restaurantName: finalRestaurantName || undefined,
         pricing: orderPricing,
@@ -2395,6 +2399,27 @@ function CartInner() {
         return
       }
       pendingOnlineOrderRef.current = null
+
+      // Rain / hot / night surge can start while the cart is open. Show the new bill before charging it.
+      try {
+        const latestPricing = (await orderAPI.calculateOrder({
+          items: orderItems,
+          restaurantId: finalRestaurantId,
+          deliveryAddress: defaultAddress,
+          zoneId: zoneId || undefined,
+          couponCode: appliedCoupon?.code || couponCode || undefined,
+          ...(scheduledAtIso ? { scheduledAt: scheduledAtIso } : {})
+        }))?.data?.data?.pricing
+        if (latestPricing && Number(latestPricing.surgeAmount || 0) > Number(pricing?.surgeAmount || 0)) {
+          setPricing(latestPricing)
+          toast.info(`${latestPricing.surgeTitle || "Surge Charge"} of ${RUPEE_SYMBOL}${Number(latestPricing.surgeAmount)} now applies in your area. Please check the updated bill and place the order again.`)
+          setIsPlacingOrder(false)
+          return
+        }
+      } catch (error) {
+        // createOrder prices the order again on the server and reports any real problem.
+        debugWarn("Could not re-check surge before placing the order:", error)
+      }
 
       // Create order in backend
       const orderResponse = await orderAPI.createOrder(orderPayload)
@@ -4006,46 +4031,14 @@ function CartInner() {
               <p className="text-gray-600 dark:text-gray-300">Your delicious food is on its way</p>
             </div>
 
-            {orderForSomeoneElse && placedShareId && (() => {
-              const trackUrl = `${window.location.origin}/food/user/track-shared/${placedShareId}`
-              const msg = `Hi ${recipientName}, I ordered food for you from ${restaurantName}. Track your order live here: ${trackUrl}`
-              return (
-                <div className="mt-8 w-full max-w-sm rounded-2xl border border-orange-100 dark:border-gray-800 bg-orange-50/60 dark:bg-[#1a1a1a] p-4 text-center" style={{ animation: 'slideUp 0.5s ease-out 0.9s both' }}>
-                  <p className="text-sm font-semibold text-gray-900 dark:text-white">Share tracking link with {recipientName}</p>
-                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">They can open it without logging in and see exactly where the order is.</p>
-                  <div className="mt-3 flex gap-2">
-                    <a
-                      href={`https://wa.me/91${recipientPhone}?text=${encodeURIComponent(msg)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex-1 rounded-xl bg-green-600 py-2.5 text-sm font-bold text-white"
-                    >
-                      WhatsApp
-                    </a>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          if (navigator.share) await navigator.share({ title: "Track my order", text: msg, url: trackUrl })
-                          else { await navigator.clipboard.writeText(trackUrl); toast.success("Link copied") }
-                        } catch { /* user closed the share sheet */ }
-                      }}
-                      className="flex-1 rounded-xl border border-gray-300 dark:border-gray-700 py-2.5 text-sm font-bold text-gray-800 dark:text-gray-100"
-                    >
-                      Share
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => { try { await navigator.clipboard.writeText(trackUrl); toast.success("Link copied") } catch { toast.error("Could not copy the link") } }}
-                      className="rounded-xl border border-gray-300 dark:border-gray-700 px-4 py-2.5 text-sm font-bold text-gray-800 dark:text-gray-100"
-                      aria-label="Copy tracking link"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                </div>
-              )
-            })()}
+            {orderForSomeoneElse && placedShareId && (
+              <ShareWithRecipientCard
+                recipientName={recipientName}
+                recipientPhone={recipientPhone}
+                message={placedShareText}
+                trackUrl={`${window.location.origin}/t/${placedShareId}`}
+              />
+            )}
 
             {/* Action Button */}
             <button

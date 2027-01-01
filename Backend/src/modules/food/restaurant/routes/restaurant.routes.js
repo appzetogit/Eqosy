@@ -71,6 +71,7 @@ import {
     uploadBulkMenuController
 } from '../controllers/bulkUpload.controller.js';
 import * as orderController from '../../orders/controllers/order.controller.js';
+import { hideCustomerPhone } from '../../orders/utils/customerContact.js';
 import { restaurantFulfilmentHandlers } from '../../orders/routes/partialFulfilment.routes.js';
 import { restaurantPerformanceRouter } from '../../performance/routes/performance.routes.js';
 import { authMiddleware } from '../../../../core/auth/auth.middleware.js';
@@ -96,6 +97,9 @@ const uploadFields = upload.fields([
     { name: 'fssaiImage', maxCount: 1 },
     { name: 'menuImages', maxCount: 10 }
 ]);
+
+// Restaurants never receive a customer's phone number, on any of these screens.
+router.use(['/orders', '/dining/bookings', '/complaints', '/reviews', '/finance'], hideCustomerPhone);
 
 router.post('/register', uploadFields, registerRestaurantController);
 router.post('/upload-attachment', upload.single('file'), uploadRestaurantAttachmentController);

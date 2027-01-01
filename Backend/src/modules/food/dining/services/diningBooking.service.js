@@ -6,6 +6,7 @@ import { ValidationError, NotFoundError } from '../../../../core/auth/errors.js'
 import { getIO, rooms } from '../../../../config/socket.js';
 import { notifyOwnersSafely } from '../../../../core/notifications/firebase.service.js';
 import { logger } from '../../../../utils/logger.js';
+import { withoutCustomerPhone } from '../../orders/utils/customerContact.js';
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const BOOKING_STATUSES = ['pending', 'confirmed', 'accepted', 'checked-in', 'completed', 'cancelled', 'rejected', 'no_show'];
@@ -68,7 +69,7 @@ const notifyRestaurant = async (restaurantId, booking, { title, body, type }) =>
         if (io) {
             io.to(rooms.restaurant(restaurantId)).emit(
                 type === 'dining_booking_cancelled' ? 'dining_booking' : 'new_dining_order',
-                { type, booking }
+                { type, booking: withoutCustomerPhone(booking) }
             );
         }
         await notifyOwnersSafely([{ ownerType: 'RESTAURANT', ownerId: restaurantId }], {

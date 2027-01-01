@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { useGroceryMode, withGrocery } from "@food/hooks/useGroceryMode"
-import { ArrowLeft, Search, MoreVertical, ChevronRight, Star, RotateCcw, AlertCircle, Loader2, Clock, X, Share2, MessageCircle, Send, Copy, Mail, MessagesSquare, Link2 } from "lucide-react"
+import { ArrowLeft, Search, MoreVertical, ChevronRight, Star, RotateCcw, AlertCircle, Loader2, Clock, X, Share2, MessageCircle, Send, Copy, Mail, MessagesSquare, Link2, Phone } from "lucide-react"
 import { orderAPI } from "@food/api"
 import { useCart } from "@food/context/CartContext"
 import { toast } from "sonner"
@@ -802,8 +802,17 @@ Order again from this restaurant in the ${companyName} app.`
                         <div className="flex items-center gap-2 mt-1">
                           <p className="text-xs text-gray-600 dark:text-gray-400">
                             <span className="font-medium">Delivery:</span> {order.deliveryPartnerName}
-                            {order.deliveryPartnerPhone && ` | ${order.deliveryPartnerPhone}`}
                           </p>
+                          {order.deliveryPartnerPhone && !isDelivered && !isCancelled && (
+                            <button
+                              type="button"
+                              aria-label="Call delivery partner"
+                              onClick={() => { window.location.href = `tel:${order.deliveryPartnerPhone}` }}
+                              className="w-6 h-6 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0"
+                            >
+                              <Phone size={12} />
+                            </button>
+                          )}
                           <Link to={`/food/user/orders/${order.orderId || order.id}/chat${isGrocery ? "?vertical=grocery" : ""}`}>
                             <button type="button" className="text-xs text-[color:var(--app-primary,#EB590E)] font-semibold flex items-center gap-1 hover:underline bg-orange-50 dark:bg-orange-950/30 px-1.5 py-0.5 rounded border border-orange-200 dark:border-orange-900/40">
                               <MessageCircle size={11} />

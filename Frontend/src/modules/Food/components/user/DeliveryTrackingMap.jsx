@@ -52,6 +52,17 @@ const debugLog = (...args) => console.log('[DeliveryTrackingMap]', ...args);
 const MAP_RIDER_ICON = '/MapRider.png';
 
 const RIDER_GLIDE_MS = 2500;
+/** GPS drifts a few metres while the rider stands still; smaller moves are ignored so the icon stays put. */
+const RIDER_MIN_MOVE_METERS = 8;
+/** The order API returns an older position than the live feed; use it only when the live feed has gone quiet. */
+const LIVE_FEED_FRESH_MS = 30000;
+
+function distanceMeters(a, b) {
+  const rad = Math.PI / 180;
+  const x = (b.lng - a.lng) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
+  const y = (b.lat - a.lat) * rad;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
 
 /** Tight frame: ~18px margin on every edge (15–20px target) */
 const MAP_FIT_PADDING = { top: 18, bottom: 18, left: 18, right: 18 };
@@ -314,6 +325,7 @@ const DeliveryTrackingMap = ({
   const [smoothLocation, setSmoothLocation] = useState(null);
   const socketRef = useRef(null);
   const interpStateRef = useRef({ lastPos: null, nextPos: null, startTime: 0 });
+  const lastLiveUpdateAtRef = useRef(0);
   const smoothLocationRef = useRef(null);
   const riderLocationRef = useRef(null);
   const deliveryPartnerIdRef = useRef(null);
@@ -323,6 +335,8 @@ const DeliveryTrackingMap = ({
 
   const applyRiderPositionUpdate = useCallback((nextPos) => {
     if (!nextPos || !Number.isFinite(nextPos.lat) || !Number.isFinite(nextPos.lng)) return;
+    const target = interpStateRef.current.nextPos;
+    if (target && distanceMeters(target, nextPos) < RIDER_MIN_MOVE_METERS) return;
     interpStateRef.current = {
       lastPos: smoothLocationRef.current || riderLocationRef.current || nextPos,
       nextPos,
@@ -372,19 +386,12 @@ const DeliveryTrackingMap = ({
 
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
-    const prev = riderLocationRef.current;
-    if (prev && Math.abs(prev.lat - lat) < 0.00001 && Math.abs(prev.lng - lng) < 0.00001) return;
+    if (Date.now() - lastLiveUpdateAtRef.current < LIVE_FEED_FRESH_MS) return;
 
-    applyRiderPositionUpdate({
-      lat,
-      lng,
-      heading: Number(loc.bearing ?? loc.heading ?? prev?.heading ?? 0),
-    });
+    applyRiderPositionUpdate({ lat, lng });
   }, [
     order?.deliveryState?.currentLocation?.lat,
     order?.deliveryState?.currentLocation?.lng,
-    order?.deliveryState?.currentLocation?.heading,
-    order?.deliveryState?.currentLocation?.bearing,
     applyRiderPositionUpdate,
   ]);
 
@@ -407,11 +414,8 @@ const DeliveryTrackingMap = ({
         if (!matchesOrder && !matchesActive) return;
       }
 
-      applyRiderPositionUpdate({
-        lat,
-        lng,
-        heading: Number(data?.heading ?? data?.bearing ?? riderLocationRef.current?.heading ?? 0),
-      });
+      lastLiveUpdateAtRef.current = Date.now();
+      applyRiderPositionUpdate({ lat, lng });
 
       if (data?.polyline) setCloudPolyline(data.polyline);
       if (data?.eta) {
@@ -469,11 +473,8 @@ const DeliveryTrackingMap = ({
 
           if (!matchedOrder && !matchedPartner) return;
 
-          applyRiderPositionUpdate({
-            lat,
-            lng,
-            heading: Number(data.heading ?? data.bearing ?? riderLocationRef.current?.heading ?? 0),
-          });
+          lastLiveUpdateAtRef.current = Date.now();
+          applyRiderPositionUpdate({ lat, lng });
           if (data.polyline) setCloudPolyline(data.polyline);
           if (data.eta) {
             setCurrentEta(data.eta);
@@ -510,17 +511,9 @@ const DeliveryTrackingMap = ({
         // Linear Interpolation (LERP)
         const lat = lastPos.lat + (nextPos.lat - lastPos.lat) * progress;
         const lng = lastPos.lng + (nextPos.lng - lastPos.lng) * progress;
-        
-        // Heading interpolation (shortest path)
-        let lastHead = lastPos.heading || 0;
-        let nextHead = nextPos.heading || 0;
-        if (Math.abs(nextHead - lastHead) > 180) {
-          if (nextHead > lastHead) lastHead += 360;
-          else nextHead += 360;
-        }
-        const heading = lastHead + (nextHead - lastHead) * progress;
 
-        setSmoothLocation({ lat, lng, heading: heading % 360 });
+        // Keep the same object once the glide is over, so a parked rider causes no re-renders.
+        setSmoothLocation((prev) => (prev && prev.lat === lat && prev.lng === lng ? prev : { lat, lng }));
       }
       frame = requestAnimationFrame(update);
     };
@@ -1103,11 +1096,9 @@ const DeliveryTrackingMap = ({
             position={riderMarkerPosition}
             mapPaneName={OverlayView.MARKER_LAYER}
           >
-            <div 
-              style={{
-                transform: `translate(-50%, -50%) rotate(${riderMarkerPosition.heading || 0}deg)`,
-                transition: 'transform 0.5s linear',
-              }}
+            {/* Side-view artwork: always upright, it only glides along the route. Never rotate it by GPS heading. */}
+            <div
+              style={{ transform: 'translate(-50%, -50%)' }}
               className="relative w-[4.5rem] h-[4.5rem]"
             >
               <img 

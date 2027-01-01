@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useNavigate } from "react-router-dom"
 import { motion, AnimatePresence } from "framer-motion"
-import { Calendar, Clock, Users, Search, MessageSquare, CheckCircle2, Clock4, UploadCloud, ImagePlus, ChevronDown, ChevronUp, Sparkles, MapPin, Phone, Info, X, ArrowLeft } from "lucide-react"
+import { Calendar, Clock, Users, Search, MessageSquare, CheckCircle2, Clock4, UploadCloud, ImagePlus, ChevronDown, ChevronUp, Sparkles, MapPin, Info, X, ArrowLeft } from "lucide-react"
 import { diningAPI, restaurantAPI } from "@food/api"
 import Loader from "@food/components/Loader"
 import { Badge } from "@food/components/ui/badge"
@@ -58,16 +58,6 @@ const getBookerName = (booking) =>
         booking?.bookedBy?.name ||
         booking?.name ||
         "Guest"
-    ).trim()
-
-const getBookerPhone = (booking) =>
-    String(
-        booking?.user?.phone ||
-        booking?.phone ||
-        booking?.phoneNumber ||
-        booking?.mobile ||
-        booking?.bookedBy?.phone ||
-        ""
     ).trim()
 
 
@@ -563,8 +553,7 @@ export default function DiningReservations() {
                 if (!term) return true
                 return (
                     getBookerName(booking).toLowerCase().includes(term) ||
-                    String(booking?.bookingId || "").toLowerCase().includes(term) ||
-                    getBookerPhone(booking).toLowerCase().includes(term)
+                    String(booking?.bookingId || "").toLowerCase().includes(term)
                 )
             })
             .filter((booking) => {
@@ -1072,10 +1061,6 @@ export default function DiningReservations() {
                                                                 </div>
                                                                 <div>
                                                                     <p className="font-bold text-slate-900 leading-tight">{getBookerName(booking)}</p>
-                                                                    <div className="flex items-center gap-1.5 mt-0.5">
-                                                                        <Phone className="w-3 h-3 text-slate-400" />
-                                                                        <p className="text-xs text-slate-500">{getBookerPhone(booking) || 'No phone'}</p>
-                                                                    </div>
                                                                 </div>
                                                             </div>
                                                         </td>
@@ -1206,10 +1191,6 @@ export default function DiningReservations() {
                                                     <div className="flex items-center gap-2">
                                                         <Users className="w-4 h-4 text-blue-500" />
                                                         <span className="text-xs font-bold text-slate-700">{booking.guests} Guests</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-2">
-                                                        <Phone className="w-4 h-4 text-blue-500" />
-                                                        <span className="text-xs font-bold text-slate-700 truncate">{getBookerPhone(booking) || 'No phone'}</span>
                                                     </div>
                                                 </div>
 

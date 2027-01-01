@@ -129,12 +129,15 @@ const waitForCombo = (timeout = 6000) =>
     tick()
   })
 
-export const setLanguage = async (code) => {
-  try {
-    localStorage.setItem(LANGUAGE_STORAGE_KEY, code)
-    localStorage.setItem(LANGUAGE_CHOSEN_KEY, '1')
-  } catch {
-    /* ignore */
+// persist: false translates only the current visit and does not count as the user's own choice.
+export const setLanguage = async (code, { persist = true } = {}) => {
+  if (persist) {
+    try {
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, code)
+      localStorage.setItem(LANGUAGE_CHOSEN_KEY, '1')
+    } catch {
+      /* ignore */
+    }
   }
   document.documentElement.lang = code
 

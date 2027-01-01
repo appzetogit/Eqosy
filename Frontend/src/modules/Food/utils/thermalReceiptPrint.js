@@ -154,16 +154,19 @@ function normalizeReceiptData(order, { audience = "restaurant", companyName = "E
     audience,
     storeName,
     storeAddress,
-    storePhone,
+    // Customers call the store from the app's call button; the number itself is not printed on their copy.
+    storePhone: audience === "customer" ? "" : storePhone,
     customerName,
-    customerPhone,
+    // Restaurants never see the customer's number.
+    customerPhone: audience === "restaurant" ? "" : customerPhone,
     customerAddress,
     orderId,
     orderDate,
     orderStatus: order?.orderStatus || order?.status || "",
     otpCode: order?.orderOtp || order?.handoverOtp || "",
     deliveryPartnerName: order?.deliveryPartnerName || order?.dispatch?.deliveryPartnerId?.name || "",
-    deliveryPartnerPhone: order?.deliveryPartnerPhone || order?.dispatch?.deliveryPartnerId?.phone || "",
+    deliveryPartnerPhone:
+      audience === "admin" ? order?.deliveryPartnerPhone || order?.dispatch?.deliveryPartnerId?.phone || "" : "",
     paymentLabel,
     items,
     totalQty,

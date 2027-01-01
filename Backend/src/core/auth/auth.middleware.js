@@ -3,6 +3,7 @@ import { sendError } from '../../utils/response.js';
 import { FoodUser } from '../users/user.model.js';
 import mongoose from 'mongoose';
 import { FoodDeliveryPartner } from '../../modules/food/delivery/models/deliveryPartner.model.js';
+import { FoodRestaurant, RESTAURANT_BLOCKED_MESSAGE } from '../../modules/food/restaurant/models/restaurant.model.js';
 
 export const requireAdmin = (req, res, next) => {
     if (req.user?.role !== 'ADMIN') {
@@ -61,6 +62,17 @@ export const authMiddleware = (req, res, next) => {
                         code: 'ACCOUNT_TERMINATED',
                         message: `Your account has been terminated.${doc.terminationReason ? ` Reason: ${doc.terminationReason}` : ''}`,
                     });
+                }
+                next();
+            }).catch(() => { if (!res.headersSent) next(); });
+            return;
+        }
+        if (role === 'RESTAURANT') {
+            // Real-time account status: a banned restaurant is logged out on the very next request.
+            FoodRestaurant.findById(userId).select('status').lean().then((doc) => {
+                if (res.headersSent) return;
+                if (doc?.status === 'rejected') {
+                    return res.status(401).json({ success: false, code: 'ACCOUNT_BLOCKED', message: RESTAURANT_BLOCKED_MESSAGE });
                 }
                 next();
             }).catch(() => { if (!res.headersSent) next(); });

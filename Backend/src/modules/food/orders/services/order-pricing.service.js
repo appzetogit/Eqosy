@@ -11,6 +11,7 @@ import { FoodDeliveryCommissionRule } from '../../admin/models/deliveryCommissio
 import { FoodZone } from '../../admin/models/zone.model.js';
 import { FoodItem } from '../../admin/models/food.model.js';
 import { FoodAddon } from '../../restaurant/models/foodAddon.model.js';
+import { resolveZoneSurge } from '../../utils/zoneSurge.js';
 import { isFoodItemAvailableNow } from '../../utils/foodAvailability.js';
 import { ValidationError } from '../../../../core/auth/errors.js';
 import { haversineKm } from './order.helpers.js';
@@ -635,12 +636,9 @@ export async function calculateOrderPricing(userId, dto) {
   let surgeTitle = (feeSettings.surgeTitle && String(feeSettings.surgeTitle).trim()) || "Surge Charge";
   if (zoneIdForSurge) {
     const surgeConfig = await FoodDeliverySurgeZone.findOne({ zoneId: zoneIdForSurge }).lean();
-    if (surgeConfig?.isEnabled) {
-      surgeAmount = Math.round((Number(surgeConfig.surgeAmount || 0) * 100)) / 100;
-      if (surgeConfig.surgeTitle && String(surgeConfig.surgeTitle).trim()) {
-        surgeTitle = String(surgeConfig.surgeTitle).trim();
-      }
-    }
+    const activeSurge = resolveZoneSurge(surgeConfig, { scheduledAt: dto.scheduledAt });
+    surgeAmount = activeSurge.surgeAmount;
+    if (activeSurge.surgeTitle) surgeTitle = activeSurge.surgeTitle;
   }
 
   // Grocery outlets (isRestaurant === false): items carry 0% GST. Only the service charges are taxed:

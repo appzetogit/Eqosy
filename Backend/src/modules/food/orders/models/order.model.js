@@ -417,7 +417,11 @@ const orderSchema = new mongoose.Schema(
                 {
                     isSomeoneElse: { type: Boolean, default: false },
                     name: { type: String, default: '', trim: true },
-                    phone: { type: String, default: '', trim: true }
+                    phone: { type: String, default: '', trim: true },
+                    /** Language the customer was using; the receiver's message and tracking page use it too. */
+                    language: { type: String, trim: true },
+                    /** When the receiver was sent the tracking link (set once, prevents a second SMS). */
+                    notifiedAt: { type: Date }
                 },
                 { _id: false }
             ),

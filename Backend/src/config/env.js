@@ -84,6 +84,9 @@ export const config = {
     // Google Maps (server-side Directions/polyline)
     googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY,
 
+    // OpenWeather (automatic rain / heat surge per zone)
+    openWeatherApiKey: String(process.env.OPENWEATHER_API_KEY || '').trim(),
+
     // Firebase / FCM
     firebaseProjectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID,
     firebaseDatabaseUrl: process.env.VITE_FIREBASE_DATABASE_URL,

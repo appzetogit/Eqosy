@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { Search, Download, ChevronDown, Eye, Settings, ArrowUpDown, Loader2, X, MapPin, Phone, Mail, Clock, Star, Building2, User, FileText, CreditCard, Calendar, Image as ImageIcon, ExternalLink, ShieldX, AlertTriangle, Trash2, Plus } from "lucide-react"
+import { Search, Download, ChevronDown, Eye, Settings, ArrowUpDown, Loader2, X, MapPin, Phone, Mail, Clock, Star, Building2, User, FileText, CreditCard, Calendar, Image as ImageIcon, ExternalLink, ShieldCheck, ShieldX, AlertTriangle, Trash2, Plus } from "lucide-react"
 import { adminAPI, restaurantAPI, uploadAPI } from "@food/api"
 import { clearModuleAuth, getCurrentUser } from "@food/utils/auth"
 import { canWriteFood } from "@food/constants/foodAdminAccess"
@@ -26,9 +26,13 @@ const normalizeApprovalStatus = (restaurant) => {
   return "pending"
 }
 
-const approvalStatusLabel = (status) => {
+// A restaurant has no isActive field: banning sets status "rejected" with this reason, unbanning sets "approved".
+const BANNED_REASON = "Disabled by admin"
+const isRestaurantActive = (restaurant) => normalizeApprovalStatus(restaurant) === "approved"
+
+const approvalStatusLabel = (status, rejectionReason) => {
   if (status === "approved") return "Approved"
-  if (status === "rejected") return "Rejected"
+  if (status === "rejected") return rejectionReason === BANNED_REASON ? "Banned" : "Rejected"
   return "Pending"
 }
 
@@ -262,7 +266,8 @@ export default function RestaurantsList() {
             zone: zoneLabelFromRestaurant(restaurant),
             zoneId: getZoneIdString(restaurant),
             approvalStatus: normalizeApprovalStatus(restaurant),
-            isActive: restaurant.isActive !== false,
+            isActive: isRestaurantActive(restaurant),
+            rejectionReason: restaurant.rejectionReason || "",
             isRestaurant: restaurant.isRestaurant !== false,
             isSponsored: restaurant.isSponsored === true,
             codEnabled: restaurant.codEnabled === true,
@@ -313,7 +318,7 @@ export default function RestaurantsList() {
   }, [restaurantIdFromUrl, restaurants])
 
   const [filters, setFilters] = useState({
-    all: "All",
+    status: "",
     businessModel: "",
     zone: "",
   })
@@ -330,12 +335,8 @@ export default function RestaurantsList() {
       )
     }
 
-    if (filters.all !== "All") {
-      if (filters.all === "Active") {
-        result = result.filter(restaurant => restaurant.isActive === true)
-      } else if (filters.all === "Inactive") {
-        result = result.filter(restaurant => restaurant.isActive !== true)
-      }
+    if (filters.status) {
+      result = result.filter(restaurant => restaurant.approvalStatus === filters.status)
     }
 
     if (filters.zone) {
@@ -781,7 +782,7 @@ export default function RestaurantsList() {
       estimatedDeliveryTime: estimatedDeliveryTimeValue,
       openingTime: openingTimeValue,
       closingTime: closingTimeValue,
-      isActive: restaurant.isActive !== false,
+      isActive: isRestaurantActive(restaurant),
       isSponsored: restaurant.isSponsored === true,
     }
   }
@@ -868,7 +869,8 @@ export default function RestaurantsList() {
                 ownerName: updatedRestaurant.ownerName || item.ownerName,
                 ownerPhone: updatedRestaurant.ownerPhone || updatedRestaurant.phone || item.ownerPhone,
                 zone: updatedRestaurant.location?.area || updatedRestaurant.location?.city || item.zone,
-                isActive: updatedRestaurant.isActive !== false,
+                isActive: isRestaurantActive(updatedRestaurant),
+                rejectionReason: updatedRestaurant.rejectionReason || "",
                 isSponsored: updatedRestaurant.isSponsored === true,
                 approvalStatus: normalizeApprovalStatus(updatedRestaurant),
                 logo: getPrimaryRestaurantImage(updatedRestaurant, item.logo),
@@ -931,7 +933,17 @@ export default function RestaurantsList() {
         setRestaurants(prevRestaurants =>
           prevRestaurants.map(r =>
             r.id === restaurant.id || r._id === restaurant._id
-              ? { ...r, isActive: newStatus }
+              ? {
+                ...r,
+                isActive: newStatus,
+                approvalStatus: newStatus ? "approved" : "rejected",
+                rejectionReason: newStatus ? "" : BANNED_REASON,
+                originalData: {
+                  ...(r.originalData || {}),
+                  status: newStatus ? "approved" : "rejected",
+                  rejectionReason: newStatus ? "" : BANNED_REASON,
+                },
+              }
               : r
           )
         )
@@ -1151,6 +1163,20 @@ export default function RestaurantsList() {
                   className="pl-10 pr-4 py-2.5 w-full text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              </div>
+
+              <div className="relative flex-1 sm:flex-initial min-w-[170px]">
+                <select
+                  aria-label="Filter by status"
+                  value={filters.status}
+                  onChange={(e) => setFilters(prev => ({ ...prev, status: e.target.value }))}
+                  className="w-full px-4 py-2.5 text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="">All Status</option>
+                  <option value="approved">Active</option>
+                  <option value="rejected">Banned / Rejected</option>
+                  <option value="pending">Pending approval</option>
+                </select>
               </div>
 
               <div className="relative flex-1 sm:flex-initial min-w-[200px]">
@@ -1381,7 +1407,7 @@ export default function RestaurantsList() {
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="flex flex-col gap-1">
                             <span className={`inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ${approvalStatusBadgeClass(restaurant.approvalStatus)}`}>
-                              {approvalStatusLabel(restaurant.approvalStatus)}
+                              {approvalStatusLabel(restaurant.approvalStatus, restaurant.rejectionReason)}
                             </span>
                             <span className="text-[11px] text-slate-500">
                               Outlet: {restaurant.isActive ? "Active" : "Inactive"}
@@ -1402,16 +1428,20 @@ export default function RestaurantsList() {
                             </button>
                             {canWrite && (
                               <>
-                                <button
-                                  onClick={() => handleBanRestaurant(restaurant)}
-                                  className={`p-1.5 rounded transition-colors ${!restaurant.isActive
-                                    ? "text-green-600 hover:bg-green-50"
-                                    : "text-red-600 hover:bg-red-50"
-                                    }`}
-                                  title={!restaurant.isActive ? "Unban Restaurant" : "Ban Restaurant"}
-                                >
-                                  <ShieldX className="w-4 h-4" />
-                                </button>
+                                {/* Pending restaurants are approved or rejected from Joining Requests. */}
+                                {restaurant.approvalStatus !== "pending" && (
+                                  <button
+                                    onClick={() => handleBanRestaurant(restaurant)}
+                                    className={`inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold transition-colors ${!restaurant.isActive
+                                      ? "bg-green-600 text-white hover:bg-green-700"
+                                      : "text-red-600 hover:bg-red-50"
+                                      }`}
+                                    title={!restaurant.isActive ? "Unban Restaurant" : "Ban Restaurant"}
+                                  >
+                                    {!restaurant.isActive ? <ShieldCheck className="w-4 h-4" /> : <ShieldX className="w-4 h-4" />}
+                                    {!restaurant.isActive ? "Unban" : "Ban"}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => handleDeleteRestaurant(restaurant)}
                                   className="p-1.5 rounded text-red-600 hover:bg-red-50 transition-colors"
@@ -1758,8 +1788,8 @@ export default function RestaurantsList() {
                           {r?.restaurantName || r?.name || "N/A"}
                         </h3>
                         <div className="flex items-center justify-center md:justify-start gap-2">
-                          <span className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider ${r?.isActive !== false ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                            {r?.isActive !== false ? 'Active' : 'Inactive'}
+                          <span className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider ${isRestaurantActive(r) ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                            {isRestaurantActive(r) ? 'Active' : 'Inactive'}
                           </span>
                           {r?.isSponsored && (
                             <span className="px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-100 text-amber-700 flex items-center gap-1">
@@ -1919,10 +1949,10 @@ export default function RestaurantsList() {
                         <div>
                           <p className="text-xs text-slate-500 mb-1">Status</p>
                           <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${approvalStatusBadgeClass(detailsApprovalStatus)}`}>
-                            {approvalStatusLabel(detailsApprovalStatus)}
+                            {approvalStatusLabel(detailsApprovalStatus, r?.rejectionReason)}
                           </span>
                           <p className="mt-2 text-xs text-slate-500">
-                            Outlet: {(r?.isActive !== false) ? "Active" : "Inactive"}
+                            Outlet: {isRestaurantActive(r) ? "Active" : "Inactive"}
                           </p>
                           <p className="mt-1 text-xs text-slate-500">
                             Cash on Delivery: {(r?.codMaxOrderAmount == null ? 500 : Number(r.codMaxOrderAmount)) > 0 ? `up to ₹${r?.codMaxOrderAmount == null ? 500 : Number(r.codMaxOrderAmount)}` : "Off"}

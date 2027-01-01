@@ -3,6 +3,7 @@ import { Save, Loader2, DollarSign, Plus, Pencil, Trash2 } from "lucide-react"
 import { Button } from "@food/components/ui/button"
 import { adminAPI } from "@food/api"
 import { toast } from "sonner"
+import ZoneAutoSurge from "./ZoneAutoSurge"
 
 const toNum = (v, fallback = 0) => {
   const n = Number(v)
@@ -134,6 +135,7 @@ export default function FeeSettings() {
   const [previewDistance, setPreviewDistance] = useState("0.5")
 
   const [zoneSurges, setZoneSurges] = useState([])
+  const [weatherConfigured, setWeatherConfigured] = useState(true)
   const [savingZoneId, setSavingZoneId] = useState("")
   const [zoneSearchQuery, setZoneSearchQuery] = useState("")
   const [zonePage, setZonePage] = useState(1)
@@ -243,7 +245,7 @@ export default function FeeSettings() {
       const response = await adminAPI.getZoneSurgeConfigs()
       const rows = response?.data?.data?.surgeConfigs
       setZoneSurges(Array.isArray(rows) ? rows : [])
-      setZonePage(1)
+      setWeatherConfigured(response?.data?.data?.weatherConfigured !== false)
     } catch {
       setZoneSurges([])
     }
@@ -571,6 +573,7 @@ export default function FeeSettings() {
         surgeAmount: Number(next.surgeAmount || 0),
         surgeTitle: String(next.surgeTitle || "").trim() || "Surge Charge",
         isEnabled: Boolean(next.isEnabled),
+        autoSurges: next.autoSurges,
       })
       await fetchZoneSurges()
       toast.success("Zone surge updated")
@@ -817,6 +820,10 @@ export default function FeeSettings() {
                   <div>
                     <h3 className="text-lg font-semibold text-slate-900">Zone-wise Surge Amount & Title</h3>
                     <p className="text-xs text-slate-500 mt-0.5">Configure surge pricing amount and customer billing title for each zone</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      The first row is the manual surge: it stays on until you turn it off. Rain, hot and night surges switch on and off by themselves.
+                      If more than one is active, the customer pays only the highest one.
+                    </p>
                   </div>
                   <div className="relative w-full sm:max-w-xs">
                     <input
@@ -828,6 +835,12 @@ export default function FeeSettings() {
                     />
                   </div>
                 </div>
+
+                {!weatherConfigured && (
+                  <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Rain and hot surges are not working yet: the weather key (OPENWEATHER_API_KEY) is missing on the server. Night surge works without it.
+                  </p>
+                )}
 
                 {/* Table Header Row */}
                 <div className="hidden sm:grid grid-cols-12 gap-3 px-3 py-2 bg-slate-100 rounded-lg text-xs font-semibold text-slate-600 mb-2 border border-slate-200">
@@ -886,6 +899,15 @@ export default function FeeSettings() {
                           {savingZoneId === String(z.zoneId) ? "Saving..." : "Save"}
                         </button>
                       </div>
+                      <ZoneAutoSurge
+                        zone={z}
+                        saving={savingZoneId === String(z.zoneId)}
+                        weatherConfigured={weatherConfigured}
+                        onChange={(autoSurges) =>
+                          setZoneSurges((prev) => prev.map((r) => r.zoneId === z.zoneId ? { ...r, autoSurges } : r))
+                        }
+                        onSave={(autoSurges) => updateZoneSurge(z.zoneId, { ...z, autoSurges })}
+                      />
                     </div>
                   ))}
                 </div>

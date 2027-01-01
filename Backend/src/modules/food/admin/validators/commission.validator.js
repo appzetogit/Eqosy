@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import mongoose from 'mongoose';
 import { ValidationError } from '../../../../core/auth/errors.js';
+import { isValidTimeString } from '../../utils/zoneOrderingSchedule.js';
+import { AUTO_SURGE_DEFAULTS, withAutoSurgeDefaults } from '../../utils/zoneSurge.js';
 
 const restaurantCommissionUpsertSchema = z.object({
     restaurantId: z.string().min(1, 'Restaurant is required'),
@@ -85,7 +87,49 @@ export const validateDeliveryCommissionRuleDto = (body) => {
     };
 };
 
+const surgeTimeSchema = z.string().refine(isValidTimeString, 'Night surge time must be in HH:mm format');
+const autoSurgeSchema = (label, extra = {}) =>
+    z
+        .object({
+            isEnabled: z.boolean(),
+            amount: z
+                .number({ invalid_type_error: `${label} amount must be a number` })
+                .min(0, `${label} amount must be 0 or greater`),
+            title: z.string().trim().max(40, `${label} title must be 40 characters or fewer`),
+            ...extra
+        })
+        .refine((s) => !s.isEnabled || s.amount > 0, `Set the ${label} amount before turning it on`);
+
+const autoSurgesSchema = z.object({
+    rain: autoSurgeSchema('Rain surge'),
+    hot: autoSurgeSchema('Heat surge', {
+        minTempC: z
+            .number({ invalid_type_error: 'Heat surge temperature must be a number' })
+            .min(20, 'Heat surge temperature must be at least 20°C')
+            .max(60, 'Heat surge temperature must be 60°C or less')
+    }),
+    night: autoSurgeSchema('Night surge', { startTime: surgeTimeSchema, endTime: surgeTimeSchema }).refine(
+        (s) => s.startTime !== s.endTime,
+        'Night surge start and end time cannot be the same'
+    )
+});
+
+const normalizeAutoSurges = (input) =>
+    Object.fromEntries(
+        Object.entries(withAutoSurgeDefaults(input)).map(([type, s]) => [
+            type,
+            {
+                ...s,
+                isEnabled: s.isEnabled === true,
+                amount: Math.round(Number(s.amount) * 100) / 100,
+                title: String(s.title).trim() || AUTO_SURGE_DEFAULTS[type].title,
+                ...(type === 'hot' ? { minTempC: Number(s.minTempC) } : {})
+            }
+        ])
+    );
+
 const zoneSurgeUpsertSchema = z.object({
+    autoSurges: autoSurgesSchema.optional(),
     zoneId: z.string().min(1, 'zoneId is required'),
     isEnabled: z.boolean().optional(),
     surgeAmount: z.number().min(0, 'surgeAmount must be 0 or greater'),
@@ -96,6 +140,8 @@ export const validateZoneSurgeUpsertDto = (body) => {
     const normalized = {
         zoneId: body?.zoneId ? String(body.zoneId) : '',
         isEnabled: body?.isEnabled,
+        // Left untouched when the client does not send it (older screens only edit the manual surge).
+        autoSurges: body?.autoSurges && typeof body.autoSurges === 'object' ? normalizeAutoSurges(body.autoSurges) : undefined,
         surgeAmount: Number(body?.surgeAmount),
         surgeTitle: body?.surgeTitle != null ? String(body.surgeTitle).trim() : undefined
     };
@@ -111,6 +157,7 @@ export const validateZoneSurgeUpsertDto = (body) => {
         zoneId: result.data.zoneId,
         isEnabled: typeof result.data.isEnabled === 'boolean' ? result.data.isEnabled : undefined,
         surgeAmount: rounded,
-        surgeTitle: result.data.surgeTitle ? result.data.surgeTitle.trim() : undefined
+        surgeTitle: result.data.surgeTitle ? result.data.surgeTitle.trim() : undefined,
+        autoSurges: result.data.autoSurges
     };
 };

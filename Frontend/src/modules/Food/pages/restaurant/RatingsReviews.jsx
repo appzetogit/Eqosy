@@ -32,7 +32,7 @@ const accordionItems = [
   {
     id: 3,
     question: "Can I call customer to discuss rating",
-    answer: "Yes, you can contact customers through the order details page if they have provided a phone number. However, please be respectful and professional when discussing ratings."
+    answer: "No. To protect customer privacy, their phone numbers are not shared with restaurants. If a rating looks wrong, please contact Eqosy support."
   },
   {
     id: 4,

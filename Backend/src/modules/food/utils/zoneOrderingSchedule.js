@@ -43,6 +43,15 @@ const to12h = (hhmm) => {
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 };
 
+/** True when `now` falls inside the daily HH:mm window; windows may cross midnight (22:00 -> 06:00). */
+export function isWithinDailyWindow(startTime, endTime, now = new Date(), timezone = DEFAULT_ZONE_TIMEZONE) {
+    const start = toMinutes(startTime);
+    const end = toMinutes(endTime);
+    if (start == null || end == null || start === end) return false;
+    const cur = minutesNowInZone(now, timezone);
+    return start < end ? cur >= start && cur < end : cur >= start || cur < end;
+}
+
 /** True when the schedule is enabled, valid, and the current time is OUTSIDE the open window. */
 export function isClosedBySchedule(zone, now = new Date()) {
     const s = zone?.orderingSchedule;

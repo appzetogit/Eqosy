@@ -10,6 +10,12 @@ import {
 } from '../shared/utils/activeModule.js'
 import lazyWithRetry from '../shared/utils/lazyWithRetry.js'
 
+// Short link used in SMS / WhatsApp messages to the receiver of an order.
+function ShortTrackingRedirect() {
+  const { shareId } = useParams()
+  return <Navigate to={`/food/user/track-shared/${encodeURIComponent(shareId)}`} replace />
+}
+
 // Lazy load the Food service module (Quick-spicy app)
 const FoodApp = lazyWithRetry(() => import('../modules/Food/routes'))
 const TaxiApp = lazyWithRetry(() => import('../modules/Taxi/TaxiApp'))
@@ -287,6 +293,7 @@ const AppRoutes = () => {
       <Route path="/shipping" element={<Suspense fallback={<PageLoader />}><GlobalShipping /></Suspense>} />
       <Route path="/cancellation" element={<Suspense fallback={<PageLoader />}><GlobalCancellation /></Suspense>} />
       <Route path="/about" element={<Suspense fallback={<PageLoader />}><GlobalAbout /></Suspense>} />
+      <Route path="/t/:shareId" element={<ShortTrackingRedirect />} />
       <Route path="/food/*" element={<FoodAppWrapper />} />
       <Route path="/taxi/*" element={<TaxiAppWrapper />} />
       <Route

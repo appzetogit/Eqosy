@@ -21,6 +21,7 @@ import { isSuperAdminLike, normalizeObjectIdList } from '../../../../core/admin/
 import { ValidationError, NotFoundError } from '../../../../core/auth/errors.js';
 import { logger } from '../../../../utils/logger.js';
 import { getIO, rooms } from '../../../../config/socket.js';
+import { withoutCustomerPhone } from '../utils/customerContact.js';
 import {
     notifyOwnersSafely,
     notifyAdminsSafely,
@@ -1174,13 +1175,13 @@ async function notifyAfterApply(order, proposal, s, refundEntry) {
     try {
         const io = getIO();
         if (io) {
-            io.to(rooms.restaurant(order.restaurantId)).emit('new_order', {
+            io.to(rooms.restaurant(order.restaurantId)).emit('new_order', withoutCustomerPhone({
                 ...order.toObject(),
                 restaurantId: String(order.restaurantId),
                 orderMongoId: String(order._id),
                 orderId: labelOf(order),
                 fulfilmentResolved: true,
-            });
+            }));
         }
     } catch (e) {
         logger.warn(`[Fulfilment] store popup emit failed: ${e?.message || e}`);
