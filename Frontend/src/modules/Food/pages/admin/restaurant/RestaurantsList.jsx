@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { Search, Download, ChevronDown, Eye, Settings, ArrowUpDown, Loader2, X, MapPin, Phone, Mail, Clock, Star, Building2, User, FileText, CreditCard, Calendar, Image as ImageIcon, ExternalLink, ShieldCheck, ShieldX, AlertTriangle, Trash2, Plus } from "lucide-react"
+import { Search, Download, ChevronDown, Eye, Settings, ArrowUpDown, Loader2, X, MapPin, Phone, Mail, Clock, Star, Building2, User, FileText, CreditCard, Calendar, Image as ImageIcon, ExternalLink, Check, ShieldCheck, ShieldX, AlertTriangle, Trash2, Plus } from "lucide-react"
 import { adminAPI, restaurantAPI, uploadAPI } from "@food/api"
 import { clearModuleAuth, getCurrentUser } from "@food/utils/auth"
 import { canWriteFood } from "@food/constants/foodAdminAccess"
@@ -29,6 +29,28 @@ const normalizeApprovalStatus = (restaurant) => {
 // A restaurant has no isActive field: banning sets status "rejected" with this reason, unbanning sets "approved".
 const BANNED_REASON = "Disabled by admin"
 const isRestaurantActive = (restaurant) => normalizeApprovalStatus(restaurant) === "approved"
+
+// Rejected joining request or still pending: these are accepted, only a banned restaurant is unbanned.
+const isRestaurantBanned = (restaurant) =>
+  restaurant.approvalStatus === "rejected" && restaurant.rejectionReason === BANNED_REASON
+
+const STATUS_ACTIONS = {
+  ban: {
+    title: "Ban Restaurant",
+    busy: "Banning...",
+    message: "Are you sure you want to ban this restaurant? They will not be able to receive orders or access their account.",
+  },
+  unban: {
+    title: "Unban Restaurant",
+    busy: "Unbanning...",
+    message: "Are you sure you want to unban this restaurant? They will be able to receive orders and access their account again.",
+  },
+  accept: {
+    title: "Accept Restaurant",
+    busy: "Accepting...",
+    message: "Are you sure you want to accept this restaurant? It will be approved, and they will be able to log in and receive orders.",
+  },
+}
 
 const approvalStatusLabel = (status, rejectionReason) => {
   if (status === "approved") return "Approved"
@@ -117,7 +139,7 @@ export default function RestaurantsList() {
   const [selectedRestaurant, setSelectedRestaurant] = useState(null)
   const [restaurantDetails, setRestaurantDetails] = useState(null)
   const [loadingDetails, setLoadingDetails] = useState(false)
-  const [banConfirmDialog, setBanConfirmDialog] = useState(null) // { restaurant, action: 'ban' | 'unban' }
+  const [banConfirmDialog, setBanConfirmDialog] = useState(null) // { restaurant, action: 'ban' | 'unban' | 'accept' }
   const [banning, setBanning] = useState(false)
   const [togglingIsRestaurantId, setTogglingIsRestaurantId] = useState(null)
   const [deleteConfirmDialog, setDeleteConfirmDialog] = useState(null) // { restaurant }
@@ -211,7 +233,8 @@ export default function RestaurantsList() {
         setLoading(true)
         setError(null)
 
-        const response = await adminAPI.getApprovedRestaurants({})
+        // All statuses: banned restaurants must stay in the list so they can be unbanned.
+        const response = await adminAPI.getRestaurants({})
 
         if (cancelled) return
 
@@ -257,7 +280,9 @@ export default function RestaurantsList() {
         }
 
         if (rawList.length > 0 || body?.success === true) {
-          const mappedRestaurants = rawList.map((restaurant, index) => ({
+          // Demo outlets that are switched off sit in "pending"; they are not real applications.
+          const visibleList = rawList.filter((restaurant) => !restaurant.isDemo || isRestaurantActive(restaurant))
+          const mappedRestaurants = visibleList.map((restaurant, index) => ({
             id: restaurant._id || restaurant.id || index + 1,
             _id: restaurant._id,
             name: restaurant.name || restaurant.restaurantName || "N/A",
@@ -905,13 +930,10 @@ export default function RestaurantsList() {
     setRestaurantDetails(null)
   }
 
-  // Handle ban/unban restaurant
+  // Handle ban/unban/accept restaurant
   const handleBanRestaurant = (restaurant) => {
-    const isBanned = !restaurant.isActive
-    setBanConfirmDialog({
-      restaurant,
-      action: isBanned ? 'unban' : 'ban'
-    })
+    const action = restaurant.isActive ? 'ban' : isRestaurantBanned(restaurant) ? 'unban' : 'accept'
+    setBanConfirmDialog({ restaurant, action })
   }
 
   const confirmBanRestaurant = async () => {
@@ -919,7 +941,7 @@ export default function RestaurantsList() {
 
     const { restaurant, action } = banConfirmDialog
     const isBanning = action === 'ban'
-    const newStatus = !isBanning // false for ban, true for unban
+    const newStatus = !isBanning // false for ban, true for unban and accept
 
     try {
       setBanning(true)
@@ -927,7 +949,12 @@ export default function RestaurantsList() {
 
       // Update restaurant status via API
       try {
-        await adminAPI.updateRestaurantStatus(restaurantId, newStatus)
+        if (action === 'accept') {
+          // Same call as Joining Requests: it also tells the restaurant that it was approved.
+          await adminAPI.approveRestaurant(restaurantId)
+        } else {
+          await adminAPI.updateRestaurantStatus(restaurantId, newStatus)
+        }
 
         // Update local state on success
         setRestaurants(prevRestaurants =>
@@ -952,7 +979,7 @@ export default function RestaurantsList() {
         setBanConfirmDialog(null)
 
         // Show success message
-        debugLog(`Restaurant ${isBanning ? 'banned' : 'unbanned'} successfully`)
+        debugLog(`Restaurant ${action} successful`)
       } catch (apiErr) {
         debugError("API Error:", apiErr)
         // Don't fake success: the change was not saved, so leave the list as it was.
@@ -961,7 +988,7 @@ export default function RestaurantsList() {
       }
 
     } catch (err) {
-      debugError("Error banning/unbanning restaurant:", err)
+      debugError("Error changing restaurant status:", err)
       alert(`Failed to ${action} restaurant. Please try again.`)
     } finally {
       setBanning(false)
@@ -1428,18 +1455,24 @@ export default function RestaurantsList() {
                             </button>
                             {canWrite && (
                               <>
-                                {/* Pending restaurants are approved or rejected from Joining Requests. */}
-                                {restaurant.approvalStatus !== "pending" && (
+                                {/* Active: Ban. Banned: Unban. Rejected or pending: Accept. */}
+                                {restaurant.isActive ? (
                                   <button
                                     onClick={() => handleBanRestaurant(restaurant)}
-                                    className={`inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold transition-colors ${!restaurant.isActive
-                                      ? "bg-green-600 text-white hover:bg-green-700"
-                                      : "text-red-600 hover:bg-red-50"
-                                      }`}
-                                    title={!restaurant.isActive ? "Unban Restaurant" : "Ban Restaurant"}
+                                    className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors"
+                                    title="Ban Restaurant"
                                   >
-                                    {!restaurant.isActive ? <ShieldCheck className="w-4 h-4" /> : <ShieldX className="w-4 h-4" />}
-                                    {!restaurant.isActive ? "Unban" : "Ban"}
+                                    <ShieldX className="w-4 h-4" />
+                                    Ban
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={() => handleBanRestaurant(restaurant)}
+                                    className="inline-flex items-center gap-1 rounded px-2 py-1.5 text-xs font-semibold bg-green-600 text-white hover:bg-green-700 transition-colors"
+                                    title={isRestaurantBanned(restaurant) ? "Unban Restaurant" : "Accept Restaurant"}
+                                  >
+                                    {isRestaurantBanned(restaurant) ? <ShieldCheck className="w-4 h-4" /> : <Check className="w-4 h-4" />}
+                                    {isRestaurantBanned(restaurant) ? "Unban" : "Accept"}
                                   </button>
                                 )}
                                 <button
@@ -2583,7 +2616,7 @@ export default function RestaurantsList() {
         </div>
       )}
 
-      {/* Ban/Unban Confirmation Dialog */}
+      {/* Ban/Unban/Accept Confirmation Dialog */}
       {banConfirmDialog && (
         <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4" onClick={cancelBanRestaurant}>
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full" onClick={(e) => e.stopPropagation()}>
@@ -2596,7 +2629,7 @@ export default function RestaurantsList() {
                 </div>
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">
-                    {banConfirmDialog.action === 'ban' ? 'Ban Restaurant' : 'Unban Restaurant'}
+                    {STATUS_ACTIONS[banConfirmDialog.action].title}
                   </h3>
                   <p className="text-sm text-slate-600">
                     {banConfirmDialog.restaurant.name}
@@ -2605,10 +2638,7 @@ export default function RestaurantsList() {
               </div>
 
               <p className="text-sm text-slate-700 mb-6">
-                {banConfirmDialog.action === 'ban'
-                  ? 'Are you sure you want to ban this restaurant? They will not be able to receive orders or access their account.'
-                  : 'Are you sure you want to unban this restaurant? They will be able to receive orders and access their account again.'
-                }
+                {STATUS_ACTIONS[banConfirmDialog.action].message}
               </p>
 
               <div className="flex items-center gap-3">
@@ -2630,10 +2660,10 @@ export default function RestaurantsList() {
                   {banning ? (
                     <span className="flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      {banConfirmDialog.action === 'ban' ? 'Banning...' : 'Unbanning...'}
+                      {STATUS_ACTIONS[banConfirmDialog.action].busy}
                     </span>
                   ) : (
-                    banConfirmDialog.action === 'ban' ? 'Ban Restaurant' : 'Unban Restaurant'
+                    STATUS_ACTIONS[banConfirmDialog.action].title
                   )}
                 </button>
               </div>
